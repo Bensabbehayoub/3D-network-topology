@@ -3,67 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Simulateur pédagogique de protocoles réseau dans une topologie 3D (WebXR).">
-  <meta name="theme-color" content="#101418">
   <title>3D Network Topology</title>
+  <meta name="description" content="Comprendre les protocoles réseau (ARP, ICMP, DNS, DHCP, TCP, UDP, HTTP) en les regardant circuler dans une topologie 3D interactive.">
+  <meta name="theme-color" content="#0b1220">
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
-  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icons/icon-180.png">
   <link rel="stylesheet" href="styles.css">
+
+  <!-- Three.js (version WebGPU) est servi depuis le dépôt (vendor/three/) : aucune ressource externe,
+       l'application fonctionne donc hors ligne. Version figée : voir vendor/three/VERSION. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.webgpu.mjs",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
 </head>
 <body>
   <!--
-    Points de montage (contrat du pôle ui, voir src/ui/index.mjs → MOUNT_POINTS).
-    Chaque élément à id est un conteneur vide rempli par son module : ne pas y écrire de contenu ici.
-      #scene            canvas 3D (pôle render, Aziz)
-      #controls         lecture, pause, pas à pas, vitesse, réinitialisation (ui)
-      #scenario-picker  choix du scénario (ui)
-      #inspector        équipement sélectionné, puis champs du paquet sélectionné (ui)
-      #explanations     explication de l'étape + journal des messages (ui)
-      #recommendations  diagnostic du réseau : problèmes, causes, corrections (ui, phase 6)
-      #xr-slot          bouton « Entrer en VR » (pôle xr, Ayoub)
-      #install-slot     bouton « Installer » et badge « Hors ligne » (ui)
-      #mode-slot        bascule « Explorer | Construire » (ui, phase 7)
-      #editor           éditeur de topologie du mode « Construire » (ui, phase 7)
+    CONTRAT COMMUN — les zones ci-dessous sont réservées : chaque module remplit la sienne
+    et ne touche pas aux autres. Toute modification de ce fichier passe par une pull
+    request approuvée par les quatre.
+
+      #scene          canevas 3D                      src/render/      (Aziz)
+      #controls       lecture, pause, pas à pas…      src/ui/controls.mjs       (Ramy)
+      #explanations   explications pédagogiques       src/ui/explanations.mjs   (Ramy)
+      #info           équipement sélectionné          src/ui/infoPanel.mjs      (Ramy)
+      #inspector      champs d'un paquet              src/ui/inspector.mjs      (Ramy)
+      #journal        messages échangés               src/ui/journal.mjs        (Ramy)
+      #scenario-slot  choix du scénario               src/ui/scenarioPicker.mjs (Ramy)
+      #lang-slot      bouton FR/EN                    src/ui/i18n.mjs           (Ramy)
+      #install-slot   installation de la PWA          src/ui/install.mjs        (Ramy)
+      #xr-slot        bouton « Entrer en VR »         src/xr/          (Ayoub)
   -->
-  <header class="app-header">
-    <h1 class="app-title">3D Network Topology</h1>
-    <div id="mode-slot" class="slot"></div>
-    <div id="scenario-picker" class="slot slot-picker"></div>
-    <div class="header-actions">
-      <div id="install-slot" class="slot"></div>
-      <div id="xr-slot" class="slot"></div>
+  <header class="topbar">
+    <h1 class="brand">
+      <img src="assets/icons/favicon.svg" alt="" width="28" height="28">
+      <span data-i18n="app.title">3D Network Topology</span>
+    </h1>
+    <div id="scenario-slot" class="scenario-slot"></div>
+    <div class="topbar-actions">
+      <div id="install-slot"></div>
+      <div id="xr-slot"></div>
+      <div id="lang-slot"></div>
     </div>
   </header>
 
-  <main class="app-main">
-    <div id="scene" class="scene" role="region" aria-label="Topologie réseau en 3D"></div>
-    <div id="controls" class="slot slot-controls" role="toolbar" aria-label="Commandes de la simulation"></div>
+  <main class="layout">
+    <section class="stage" aria-label="Scène 3D">
+      <div id="scene"></div>
+      <p class="scene-hint" data-i18n="scene.hint"></p>
+      <div id="controls" class="controls" role="toolbar" aria-label="Commandes de la simulation"></div>
+    </section>
+
+    <aside class="side">
+      <section id="explanations" class="panel"></section>
+      <section id="info" class="panel"></section>
+      <section id="inspector" class="panel"></section>
+      <section id="journal" class="panel"></section>
+      <section id="diagnostic" class="panel"></section>
+      <section id="editor" class="panel"></section>
+      <section id="missions" class="panel"></section>
+    </aside>
   </main>
 
-  <aside class="app-side" aria-label="Analyse pédagogique">
-    <section class="panel panel-inspector" aria-labelledby="inspector-title">
-      <h2 id="inspector-title" class="panel-title">Inspecteur</h2>
-      <div id="inspector" class="slot panel-body"></div>
-    </section>
-    <section class="panel panel-editor" aria-labelledby="editor-title">
-      <h2 id="editor-title" class="panel-title">Éditeur de topologie</h2>
-      <div id="editor" class="slot panel-body"></div>
-    </section>
-    <section class="panel panel-tabs" aria-label="Explications et recommandations">
-      <div class="panel-tablist" role="tablist" aria-label="Contenu du panneau">
-        <button type="button" class="panel-tab" role="tab" id="tab-explanations" aria-controls="explanations" aria-selected="true">Explications</button>
-        <button type="button" class="panel-tab" role="tab" id="tab-recommendations" aria-controls="recommendations" aria-selected="false" tabindex="-1">Recommandations <span class="tab-badge" id="recommendations-badge" hidden></span></button>
-      </div>
-      <div id="explanations" class="slot panel-body" role="tabpanel" aria-labelledby="tab-explanations" aria-live="polite"></div>
-      <div id="recommendations" class="slot panel-body" role="tabpanel" aria-labelledby="tab-recommendations" hidden></div>
-    </section>
-  </aside>
-
   <noscript>
-    <p class="noscript">Cette application a besoin de JavaScript pour afficher la topologie et simuler les protocoles.</p>
+    <p class="fatal-error">Cette application a besoin de JavaScript. / This application needs JavaScript.</p>
   </noscript>
 
-  <script type="module" src="main.js"></script>
+  <script type="module" src="main.mjs"></script>
 </body>
 </html>

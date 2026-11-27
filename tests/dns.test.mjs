@@ -1,70 +1,57 @@
-// Tests de DNS (src/sim/protocols/dns.mjs) avec le vrai moteur.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-
-import { validateScenario } from '../simulation.mjs';
+import { Topics } from '../src/sim/events.mjs';
 import dns from '../src/sim/protocols/dns.mjs';
-import { play, readScenario, variant } from './netRun.mjs';
+import { loadSim, play, sends, noteKeys, missingFor } from './helpers.mjs';
 
-const dnsSends = (run) => run.events.filter((e) => e.type === 'send' && e.packet.protocol === 'dns' && (e.source === 'pc1' || e.source === 'dns1'));
+// Ces tests jouent le scénario « dns » : ils attendent que toutes ses pièces soient dans le dépôt.
+const skip = missingFor('dns');
 
-test('scenarios/dns.json : requête, réponse, cache, NXDOMAIN', async () => {
-  const scenario = await readScenario('dns');
-  assert.deepEqual(validateScenario(scenario).errors, []);
-  const run = await play(scenario);
-  assert.deepEqual(run.steps, scenario.steps.map((step) => step.id));
-  // 3 demandes, mais 2 requêtes seulement : la deuxième est servie par le cache.
-  const messages = dnsSends(run);
-  assert.deepEqual(messages.map((e) => `${e.source} ${e.packet.type} ${e.packet.data.question.name}`), [
-    'pc1 query www.ecole.test', 'dns1 response www.ecole.test',
-    'pc1 query inconnu.ecole.test', 'dns1 response inconnu.ecole.test',
-  ]);
-  const [query, answer, , nx] = messages.map((e) => e.packet);
-  assert.deepEqual(query.transport, { protocol: 'udp', src: 49152, dst: 53 });
-  assert.deepEqual(answer.transport, { protocol: 'udp', src: 53, dst: 49152 }, 'réponse vers le port de la requête');
-  assert.equal(answer.data.id, query.data.id, 'même identifiant');
-  assert.deepEqual(answer.data.answers, [{ name: 'www.ecole.test', type: 'A', ttl: 300, value: '192.168.2.80' }]);
-  assert.equal(nx.data.rcode, 'NXDOMAIN');
-  assert.deepEqual(nx.data.answers, []);
-  assert.equal(run.drops.length, 0);
+const only = (index) => (scenario) => ({ ...scenario, steps: [scenario.steps[index]] });
+const dnsPackets = (events) => events.filter((e) => e.topic === Topics.PACKET_SEND && e.packet.dns).map((e) => e.packet);
+
+test('DNS : question et réponse en UDP sur le port 53', { skip }, async () => {
+  const { sim, events } = await play('dns', only(0));
+  const lines = sends(events, sim).filter((line) => line.includes('DNS '));
+  assert.deepEqual(lines, ['PC1>SW1 DNS Query', 'SW1>DNS1 DNS Query', 'DNS1>SW1 DNS Response', 'SW1>PC1 DNS Response']);
+  const [query, , response] = dnsPackets(events);
+  assert.equal(query.protocol, 'dns');
+  assert.equal(query.udp.dstPort, 53);
+  assert.equal(query.ip.dst, '192.168.1.53');
+  assert.deepEqual(query.dns, { id: 1, qr: 'query', name: 'www.supcom.tn', type: 'A' });
+  assert.equal(response.udp.srcPort, 53);
+  assert.equal(response.udp.dstPort, query.udp.srcPort, 'la réponse revient sur le port d\'où la question est partie');
+  assert.equal(response.dns.id, query.dns.id);
+  assert.equal(response.dns.answer, '192.168.1.80');
+  assert.equal(sim.device('pc1').dnsCache.get('www.supcom.tn'), '192.168.1.80');
+  assert.ok(noteKeys(events).includes('dns.resolved'));
 });
 
-test('TTL de 0 : pas de cache, la deuxième demande repart sur le réseau', async () => {
-  const scenario = variant(await readScenario('dns'), (s) => {
-    s.devices.find((d) => d.id === 'dns1').records[0].ttl = 0;
-    s.params.names = ['www.ecole.test', 'www.ecole.test'];
-  });
-  const run = await play(scenario);
-  assert.equal(dnsSends(run).filter((e) => e.packet.type === 'query').length, 2);
+test('DNS : nom inconnu, réponse NXDOMAIN', { skip }, async () => {
+  const { sim, events } = await play('dns', only(1));
+  const response = dnsPackets(events).find((packet) => packet.dns.qr === 'response');
+  assert.equal(response.dns.rcode, 'NXDOMAIN');
+  assert.equal(response.dns.answer, null);
+  assert.equal(sim.device('pc1').dnsCache.size, 0);
+  assert.ok(noteKeys(events).includes('dns.failed'));
 });
 
-test('hôte sans serveur DNS : échec immédiat, aucun paquet', async () => {
-  const scenario = variant(await readScenario('dns'), (s) => {
-    delete s.devices.find((d) => d.id === 'pc1').dns;
-    s.params.names = ['www.ecole.test'];
-    s.steps.push({ id: 'dns-no-server', title: 'Pas de DNS', text: 'Aucun serveur DNS configuré.' });
-  });
-  const run = await play(scenario);
-  assert.equal(run.events.length, 0);
-  assert.ok(run.steps.includes('dns-no-server'));
+test('DNS : la seconde demande est servie par le cache, sans trafic', { skip }, async () => {
+  const { sim, events } = await play('dns', (scenario) => ({ ...scenario, steps: [scenario.steps[0], scenario.steps[2]] }));
+  assert.equal(dnsPackets(events).filter((packet) => packet.dns.qr === 'query' ).length, 2, 'une seule question, vue sur deux câbles');
+  assert.ok(noteKeys(events).includes('dns.cacheHit'));
+  assert.equal(sim.state, 'finished');
 });
 
-test('serveur DNS injoignable : délai écoulé', async () => {
-  const scenario = variant(await readScenario('dns'), (s) => {
-    s.devices.find((d) => d.id === 'pc1').dns = '192.168.2.99';
-    s.params.names = ['www.ecole.test'];
-    s.params.timeout = 7000;
-    s.steps.push({ id: 'dns-timeout', title: 'Pas de réponse', text: 'Le serveur ne répond pas.' });
-  });
-  const run = await play(scenario);
-  assert.ok(run.steps.includes('dns-timeout'));
-  assert.ok(run.drops.some((d) => d.source === 'r1' && /ARP sans réponse/.test(d.reason)));
-});
-
-test('describe : identifiant, question, code et réponses', () => {
-  const fields = dns.describe({ id: 'p1', protocol: 'dns', type: 'response', eth: null, ip: { src: '1.1.1.1', dst: '2.2.2.2', ttl: 64 },
-    transport: { protocol: 'udp', src: 53, dst: 49152 },
-    data: { id: 0x2a00, question: { name: 'www.ecole.test', type: 'A' }, rcode: 'NOERROR', answers: [{ name: 'www.ecole.test', type: 'A', ttl: 300, value: '192.168.2.80' }] } });
-  assert.equal(fields.find((f) => f.field === 'Identifiant').value, '0x2a00');
-  assert.equal(fields.find((f) => f.field === 'Réponse').value, 'www.ecole.test A 192.168.2.80 (TTL 300 s)');
+test('DNS : résolution par programme, client sans serveur configuré, inspecteur', { skip }, async () => {
+  const { sim, events } = await loadSim('dns', (scenario) => ({ ...scenario, steps: [] }));
+  const answers = [];
+  dns.resolve(sim.device('pc1'), 'mail.supcom.tn', (ip) => answers.push(ip));
+  dns.resolve(sim.device('web1'), 'www.supcom.tn', (ip) => answers.push(ip)); // WEB1 n'a pas de serveur DNS
+  sim.engine.runToEnd();
+  assert.deepEqual(answers, [null, '192.168.1.25']);
+  assert.ok(noteKeys(events).includes('dns.noServer'));
+  const response = dnsPackets(events).find((packet) => packet.dns.qr === 'response');
+  assert.equal(dns.describe(response).length, 5);
+  assert.deepEqual(dns.describe({}), []);
 });

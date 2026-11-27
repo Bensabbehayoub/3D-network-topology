@@ -1,423 +1,125 @@
 # Cahier conceptuel
 
-Assemblé par Ramy. Version S1 : besoins, cas d'utilisation, maquettes, contrats. Version finale (refonte, phase 9a, 13 novembre 2026) : cas d'utilisation complétés, diagrammes de déploiement, de séquence, d'états et de classes établis d'après le code.
+**3D network topology** — Projet WebXR & Spatial Computing, SUP'COM, département SIA.
+Équipe : Mohamed Aziz Saoudi, Ayoub Ben Sabbeh, Khalil Krifa, Rami Driouech. Superviseur : Dr. Eng. Mohamed Becha Kaaniche.
 
-| Livrable (cahier des charges §4) | État | Où |
+Ce cahier rassemble l'analyse des besoins et les diagrammes de conception. Chaque diagramme est tenu à jour par
+son auteur dans `docs/conception/` ; ce document les relie et en donne la lecture d'ensemble.
+
+| Diagramme | Fichier | Auteur |
 | --- | --- | --- |
-| Besoins fonctionnels F01–F10 | ✅ S1, états mis à jour | [section 1](#1-besoins) |
-| Maquettes de l'interface (PC et mobile) | ✅ S1 (Ramy) ; captures finales | [section 3](#3-maquettes-et-interface-réalisée) |
-| Diagramme de cas d'utilisation | ✅ S1 (Ramy), complété en 9a | [section 2](#2-cas-dutilisation), [`conception/cas-utilisation.md`](conception/cas-utilisation.md) |
-| Diagramme de déploiement | ✅ S1 (provisoire), final en 9a | [section 4](#4-déploiement), [`architecture.md` §3](architecture.md#3-déploiement) |
-| Diagramme de séquence du ping | ✅ 9a, relevé sur le moteur | [section 5](#5-séquence-du-ping) |
-| Diagramme d'états de la simulation | ✅ 9a | [section 6](#6-états-de-la-simulation) |
-| Diagramme de classes | ✅ 9a | [section 7](#7-classes) |
-| Contrats entre modules | ✅ S1 (Khalil), tenus à jour à chaque phase | [`simulation/contrats.md`](simulation/contrats.md) |
-| Choix du moteur de rendu | ✅ S1 (Ayoub), refait en phase 2 (100 % WebGPU) | [`decision-renderer.md`](decision-renderer.md) |
+| Maquette de l'interface | [conception/maquette.md](conception/maquette.md) | Ramy |
+| Cas d'utilisation | [conception/cas-utilisation.md](conception/cas-utilisation.md) | Ramy |
+| Séquence du ping | [conception/sequence-ping.md](conception/sequence-ping.md) | Aziz |
+| Classes | [conception/classes.md](conception/classes.md) | Khalil |
+| Déploiement | [conception/deploiement.md](conception/deploiement.md) | Ayoub |
 
-## 1. Besoins
+## 1. Le besoin
 
-**Utilisateurs.** Primaires : étudiants du cycle ingénieur qui étudient les réseaux. Secondaires : enseignants (cours et TD). Évaluation : superviseur et jury.
+**Problématique.** Les schémas statiques expliquent mal les échanges entre protocoles, le trajet des paquets et le
+rôle des équipements ; les simulateurs spécialisés demandent une installation qui freine la découverte.
 
-**Besoin pédagogique.** Chaque scénario présente le rôle du protocole, les équipements impliqués, la succession des messages et leur interprétation. Le projet simule les échanges pour apprendre ; il ne reproduit pas une pile réseau complète (simplifications indiquées dans les [fiches des protocoles](protocoles/)).
+**Réponse.** Une application web qui montre les messages circuler dans une topologie 3D, pas à pas, avec une
+explication pour chaque message — accessible par un simple lien, sans installation ni matériel XR.
 
-**Besoin d'accès.** URL HTTPS sans configuration ; installation PWA facultative ; utilisation hors ligne après un premier chargement ; mode classique (souris, tactile) et mode VR (WebXR, émulable).
+### Utilisateurs
 
-| Réf. | Fonctionnalité | Priorité | Cas d'utilisation | État |
-| --- | --- | --- | --- | --- |
-| F01 | Charger une topologie JSON et l'explorer en 3D | Essentiel | UC04, UC05, UC06, UC17, UC20 | ✅ |
-| F02 | Animations et explications étape par étape | Essentiel | UC07, UC10 | ✅ |
-| F03 | ARP, ICMP, DNS, DHCP, TCP, UDP | Prioritaire | UC07, UC08 | ✅ |
-| F04 | HTTP, routage statique (VLAN si le temps le permet) | Progressif | UC07 | ✅ HTTP et routage ; VLAN non réalisé |
-| F05 | Inspection des paquets | Essentiel | UC11 | ✅ |
-| F06 | Lecture, pause, pas à pas, vitesse, réinitialisation | Essentiel | UC09 | ✅ |
-| F07 | Accès par URL, PWA, cache | Essentiel | UC01, UC02, UC03 | ✅ |
-| F08 | Mode classique et VR WebXR | Essentiel | UC04, UC12, UC13 | ✅ |
-| F09 | Extensions (IPv6, TLS, OSPF…) | Extension | UC07 | Non réalisé |
-| F10 | AR par hit testing | Option | UC14 | Non réalisé |
-| — | Caractéristiques des équipements et débit (demande du superviseur) | Refonte | UC15 | ✅ |
-| — | Diagnostic et recommandations (demande du superviseur) | Refonte | UC16 | ✅ |
-| — | Éditeur de topologie (demande du superviseur) | Refonte | UC17 à UC20 | ✅ |
-| — | Vérification HTTPS et TLS du site (demande du superviseur) | Refonte | UC21 | ✅ |
+| Utilisateur | Contexte | Attente principale |
+| --- | --- | --- |
+| Étudiant du cycle ingénieur | révision autonome, travaux dirigés | comprendre un protocole à son rythme |
+| Enseignant | cours, TD | montrer un échange et le commenter |
+| Superviseur, jury | évaluation | constater la démonstration du cahier des charges |
+
+### Exigences fonctionnelles
+
+| Réf. | Exigence | Priorité | État |
+| --- | --- | --- | --- |
+| F01 | charger des topologies JSON et les explorer en 3D (souris, toucher) | Essentiel | réalisé |
+| F02 | animer les messages et les expliquer étape par étape | Essentiel | réalisé |
+| F03 | simuler ARP et ICMP, puis DNS, DHCP, TCP, UDP | Prioritaire | réalisé |
+| F04 | HTTP/HTTPS, commutation, VLAN, routage statique | Progressif | HTTP, commutation et routage réalisés ; HTTPS expliqué, VLAN non réalisé |
+| F05 | inspecter les paquets (MAC, IP, ports, TTL, indicateurs, contenu) | Essentiel | réalisé |
+| F06 | lecture, pause, pas à pas, vitesse, réinitialisation | Essentiel | réalisé |
+| F07 | accès par URL, installation PWA facultative, cache | Essentiel | réalisé |
+| F08 | mode classique PC/mobile et VR par WebXR et émulateur | Essentiel | réalisé |
+| F09 | extensions du catalogue | Extension | IPv6 simplifié réalisé |
+| F10 | AR par hit testing | Option | non réalisé |
+
+### Exigences non fonctionnelles
+
+| Exigence | Traduction dans la conception |
+| --- | --- |
+| aucun service payant, outils libres | GitHub Pages, GitHub Actions, Three.js (MIT), aucune autre dépendance |
+| site statique, sans backend | fichiers HTML/CSS/JS/JSON ; scénarios chargés par `fetch` |
+| HTTPS en production | GitHub Pages ; `localhost` en développement |
+| fonctionne sous le chemin du dépôt | chemins relatifs partout |
+| utilisable sans casque | mode classique complet ; VR vérifiée dans l'émulateur ; repli automatique |
+| hors ligne après une première visite | Service Worker et liste de cache générée |
+| fluide sur mobile | modèles légers, ressources partagées, nombre de paquets plafonné |
+| quatre développeurs en parallèle | contrats communs fixés en S1, un propriétaire par fichier |
 
 ## 2. Cas d'utilisation
 
-Le diagramme de S1 (UC01 à UC14) reste valable :
+Voir [conception/cas-utilisation.md](conception/cas-utilisation.md). Douze cas, regroupés en quatre familles :
+**accéder** (ouvrir par URL, installer, hors ligne), **explorer** (naviguer en 3D, sélectionner un équipement, VR),
+**simuler** (choisir un scénario, piloter, lancer un ping) et **comprendre** (lire les explications, inspecter un paquet).
 
-![Diagramme de cas d'utilisation, S1](conception/cas-utilisation.svg)
+## 3. Dynamique : la séquence du ping
 
-Cas ajoutés par la refonte :
+Voir [conception/sequence-ping.md](conception/sequence-ping.md). C'est le scénario de référence de la démonstration :
+il fait intervenir ARP, la commutation, ICMP puis le routage, et montre les trois idées que l'application veut faire
+comprendre — la diffusion contre l'unicast, l'apprentissage du switch, le rôle de la passerelle.
 
-```mermaid
-flowchart LR
-    E(["👤 Étudiant / Enseignant"])
-    CI(["⚙️ GitHub Actions"])
-    subgraph app["3D Network Topology"]
-      UC05(["UC05 Sélectionner un équipement"])
-      UC07(["UC07 Lancer la simulation"])
-      UC15(["UC15 Consulter la fiche<br/>et le débit d'un équipement"])
-      UC16(["UC16 Lire les recommandations<br/>et voir le problème"])
-      UC17(["UC17 Construire une topologie"])
-      UC18(["UC18 Configurer un équipement"])
-      UC19(["UC19 Jouer sa topologie"])
-      UC20(["UC20 Enregistrer, exporter,<br/>importer"])
-      UC21(["UC21 Vérifier HTTPS et TLS"])
-    end
-    E --- UC15 & UC16 & UC17 & UC20
-    CI --- UC21
-    UC15 -. "«extend»" .-> UC05
-    UC16 -. "«include»" .-> UC05
-    UC18 -. "«extend»" .-> UC17
-    UC19 -. "«extend»" .-> UC17
-    UC19 -. "«include»" .-> UC07
-    UC20 -. "«extend»" .-> UC17
-```
+## 4. Structure : le diagramme de classes
 
-Description de tous les cas (UC01 à UC21) et correspondance avec le plan de démonstration : [`conception/cas-utilisation.md`](conception/cas-utilisation.md).
+Voir [conception/classes.md](conception/classes.md). La simulation est organisée autour de cinq patrons de conception :
 
-## 3. Maquettes et interface réalisée
-
-Maquettes de S1 :
-
-| PC | Mobile |
+| Patron | Rôle dans l'application |
 | --- | --- |
-| ![Maquette PC](conception/maquette.svg) | ![Maquette mobile](conception/maquette-mobile.svg) |
+| Observer | le bus d'évènements synchronise l'interface et la scène avec la simulation |
+| Command | lecture, pause, pas à pas, vitesse et réinitialisation, partagées par les boutons, le clavier et la VR |
+| Strategy | un fichier par protocole, choisi d'après son identifiant |
+| Factory | création des équipements (comportement et modèle 3D) à partir du JSON |
+| State | états prêt, lecture, pause, terminé |
 
-Interface réalisée (la disposition des maquettes est conservée : scène au centre, barre de lecture dessous, inspecteur et explications à droite, colonne unique sur mobile) :
+## 5. Déploiement
 
-| PC | Mobile |
+Voir [conception/deploiement.md](conception/deploiement.md). Le dépôt GitHub est la source ; GitHub Actions teste et
+publie ; GitHub Pages sert le site en HTTPS ; tout le reste s'exécute dans le navigateur de l'utilisateur, où le
+Service Worker garde une copie pour l'usage hors ligne.
+
+## 6. Interface
+
+Voir [conception/maquette.md](conception/maquette.md). L'écran est découpé en zones réservées, une par module, ce qui
+a permis de développer l'interface, la scène et la VR sans conflit.
+
+## 7. Concepts clés
+
+| Concept | Utilisation |
 | --- | --- |
-| ![Interface réalisée sur PC](captures/explorer-ping.jpg) | ![Interface réalisée sur mobile](captures/mobile.jpg) |
+| WebGPU | tout le rendu, à l'écran et en VR, par `WebGPURenderer` en WebGPU seulement (`src/render/scene.mjs`, `src/xr/gpuBridge.mjs`) |
+| Session XR | entrée et sortie du mode `immersive-vr` (`src/xr/session.mjs`) |
+| Raycasting | sélection d'un équipement ou d'un paquet, à la souris, au doigt ou à la manette (`pick()`) |
+| Évènements discrets | simulation déterministe, indépendante des images affichées (`src/sim/engine.mjs`) |
+| JSON | description des topologies et des scénarios (`scenarios/`) |
+| PWA | manifest pour l'installation, Service Worker pour le cache |
+| Hit testing (option) | non réalisé |
 
-## 4. Déploiement
+## 8. Validation
 
-Diagramme final et explications : [`architecture.md` §3](architecture.md#3-déploiement). En résumé : le dépôt est testé puis publié par GitHub Actions sur GitHub Pages (HTTPS) ; le navigateur charge des fichiers statiques, les met en cache par le Service Worker, affiche la scène en WebGPU et ouvre la session VR par la WebXR Device API (casque réel ou Immersive Web Emulator) ; les topologies construites restent dans le navigateur.
+Le plan de démonstration du cahier des charges (six étapes) sert de recette. Chaque étape correspond à une section
+du [manuel utilisateur](manuel.md) :
 
-## 5. Séquence du ping
+| Étape de la démonstration | Section du manuel |
+| --- | --- |
+| 1. Ouvrir l'URL HTTPS | § 1 |
+| 2. Installer la PWA ; un refus n'empêche rien | § 7 |
+| 3. Explorer, sélectionner deux hôtes, lancer un ping | § 2 et § 4 |
+| 4. ARP puis ICMP, pause, pas à pas, inspection ; autre scénario | § 3 et § 6 |
+| 5. Vitesse, réinitialisation, rechargement hors ligne | § 3 et § 7 |
+| 6. VR émulée, sortie, repli classique | § 8 |
 
-Scénario `ping.json` : PC 1 (192.168.1.10/24) → Switch 1 → Routeur (g0 192.168.1.1, g1 192.168.2.1) → Switch 2 → PC 2 (192.168.2.20/24). Séquence **relevée en exécutant le moteur** (un seul ping, caches ARP vides). Chaque message met environ 400 ms simulées par câble.
+Les tests automatiques (`npm test`) vérifient la cohérence des protocoles ; les fiches
+[tests-appareils.md](tests-appareils.md) et [lighthouse.md](lighthouse.md) portent sur les appareils et la qualité PWA.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Étudiant
-    participant UI as Interface
-    participant PC1 as PC 1<br/>192.168.1.10
-    participant SW1 as Switch 1
-    participant R as Routeur<br/>g0 .1.1 / g1 .2.1
-    participant SW2 as Switch 2
-    participant PC2 as PC 2<br/>192.168.2.20
-
-    U->>UI: choisit « Ping », Lecture
-    UI->>PC1: sim.play() — étape icmp-start
-    Note over PC1: 192.168.2.20 hors de 192.168.1.0/24<br/>→ passerelle 192.168.1.1 (route-gateway)<br/>MAC inconnue → ARP
-    PC1->>SW1: ARP request « qui a 192.168.1.1 ? »<br/>MAC dest. ff:ff:ff:ff:ff:ff
-    Note over SW1: apprend la MAC de PC 1 sur p1,<br/>inonde la diffusion
-    SW1->>R: ARP request (diffusion)
-    R->>SW1: ARP reply « 192.168.1.1 est 02:…:a0 »
-    SW1->>PC1: ARP reply (port appris)
-    Note over PC1: cache ARP mis à jour
-    PC1->>SW1: ICMP echo-request, TTL 64<br/>MAC dest. = routeur
-    SW1->>R: ICMP echo-request
-    Note over R: route directe 192.168.2.0/24 via g1<br/>TTL 64 → 63, MAC de PC 2 inconnue
-    R->>SW2: ARP request « qui a 192.168.2.20 ? »
-    SW2->>PC2: ARP request (diffusion)
-    PC2->>SW2: ARP reply « 192.168.2.20 est 02:…:20 »
-    SW2->>R: ARP reply
-    R->>SW2: ICMP echo-request, TTL 63
-    SW2->>PC2: ICMP echo-request
-    Note over PC2: a appris la MAC du routeur<br/>par sa requête ARP : pas de nouvel ARP
-    PC2->>SW2: ICMP echo-reply, TTL 64
-    SW2->>R: ICMP echo-reply
-    R->>SW1: ICMP echo-reply, TTL 63 (cache ARP déjà rempli)
-    SW1->>PC1: ICMP echo-reply
-    PC1-->>UI: icmp-reply-received, icmp-summary<br/>explication, journal, inspecteur
-```
-
-Les étapes expliquées dans l'ordre : `icmp-start`, `icmp-request-1`, `route-gateway`, `arp-request-pc1`, `arp-reply-r1`, `arp-cache-update-pc1`, `router-forward-r1`, `arp-request-r1`, `arp-reply-pc2`, `icmp-reply-pc2`, `icmp-reply-received-1`, `icmp-summary`. Le scénario fourni envoie deux pings : le second ne fait plus d'ARP (caches remplis), ce que l'explication fait remarquer.
-
-## 6. États de la simulation
-
-Patron State (`src/sim/state.mjs`) : une commande non permise renvoie `false` et le bouton correspondant est désactivé, en 2D comme sur le pupitre VR.
-
-```mermaid
-stateDiagram-v2
-    [*] --> idle
-    idle --> ready: load
-    ready --> playing: play
-    ready --> paused: step
-    playing --> paused: pause
-    paused --> playing: play
-    paused --> paused: step
-    playing --> finished: plus rien à jouer
-    paused --> finished: step (dernier évènement)
-    playing --> ready: reset
-    paused --> ready: reset
-    finished --> ready: reset
-    ready --> ready: load (autre scénario)
-    playing --> ready: load
-    paused --> ready: load
-    finished --> ready: load
-    playing --> paused: erreur d'un protocole
-```
-
-## 7. Classes
-
-Le code est écrit en modules ES avec des **fonctions de fabrique** (`createSimulation`, `createBus`, `createTrafficMeter`…) plutôt qu'avec le mot-clé `class` : chaque « classe » du diagramme est l'objet renvoyé par sa fabrique, ou un format de données (scénario, paquet, évènement) validé par une fonction. Les noms de méthodes sont ceux du code.
-
-### Simulation
-
-```mermaid
-classDiagram
-    direction LR
-    class Simulation {
-      <<app.sim>>
-      +load(scenario, params)
-      +loadScenario(id)
-      +listScenarios()
-      +play() pause() step() reset()
-      +setSpeed(speed)
-      +tick(deltaMs)
-      +getState() SimulationState
-      +getHistory() NetworkEvent[]
-      +getPacketsInFlight()
-      +getTraffic()
-      +diagnose() Problem[]
-      +setCustomScenario(scenario)
-      +describe(packet)
-      +on(topic, listener)
-    }
-    class Engine {
-      +now()
-      +schedule(time, action) number
-      +cancel(id)
-      +advanceTo(time)
-      +nextTime()
-    }
-    class Bus {
-      <<Observer>>
-      +on(topic, listener)
-      +emit(topic, payload)
-    }
-    class StateMachine {
-      <<State>>
-      +isAllowed(command, status)
-      +nextStatus(status, command)
-    }
-    class Ctx {
-      +scenario
-      +params
-      +now()
-      +device(id)
-      +memory(deviceId)
-      +send(deviceId, packet, options)
-      +drop(deviceId, packet, reason)
-      +explain(stepId)
-      +schedule(delay, action) cancel
-    }
-    class Protocol {
-      <<interface Strategy>>
-      +name
-      +start(ctx)
-      +onReceive(device, packet, ctx, meta)
-      +describe(packet)
-    }
-    class DeviceBehaviour {
-      <<interface Strategy>>
-      +type
-      +onReceive(device, packet, ctx, meta) bool
-    }
-    class Stack {
-      <<stack.mjs, net.mjs>>
-      +sendIp(ctx, id, packet)
-      +sendUdp(ctx, id, datagram)
-      +resolveMac()
-      +lookupRoute(device, ip)
-      +runtimeDevice(ctx, device)
-      +configureDevice(ctx, id, config)
-    }
-    class TrafficMeter {
-      +add(event)
-      +snapshot(scenario, now)
-      +reset()
-    }
-    class Scenario {
-      <<JSON>>
-      +id title protocol
-      +devices: Device[]
-      +links: Link[]
-      +params
-      +steps: Step[]
-    }
-    class Device {
-      +id type label model
-      +interfaces: Interface[]
-      +gateway dns routes services
-    }
-    class Link {
-      +id a b
-      +cable bandwidth latency
-    }
-    class NetworkEvent {
-      <<gelé>>
-      +id type time
-      +source destination link
-      +packet: Packet
-      +bytes transmitted step
-    }
-    class Packet {
-      <<gelé>>
-      +id protocol type
-      +eth ip transport data
-    }
-    class Diagnostics {
-      +diagnose(scenario, traffic) Problem[]
-    }
-    class Builder {
-      <<fonctions pures>>
-      +addDevice() connect() moveDevice()
-      +setAddress() setGateway() setRole()
-      +validateRun() assembleRun()
-    }
-
-    Simulation *-- Engine
-    Simulation *-- Bus
-    Simulation ..> StateMachine
-    Simulation *-- TrafficMeter
-    Simulation o-- Scenario
-    Simulation ..> Ctx : fournit
-    Simulation ..> Diagnostics
-    Ctx <.. Protocol : utilise
-    Ctx <.. DeviceBehaviour : utilise
-    Protocol ..> Stack
-    DeviceBehaviour ..> Stack
-    Scenario *-- Device
-    Scenario *-- Link
-    NetworkEvent *-- Packet
-    Bus ..> NetworkEvent : publie
-    Builder ..> Scenario : renvoie un nouveau
-    Protocol <|.. ARP
-    Protocol <|.. ICMP
-    Protocol <|.. UDP
-    Protocol <|.. DNS
-    Protocol <|.. DHCP
-    Protocol <|.. TCP
-    Protocol <|.. HTTP
-    DeviceBehaviour <|.. Switch
-    DeviceBehaviour <|.. Host
-    DeviceBehaviour <|.. Router
-    HTTP ..> DNS : resolveName
-    HTTP ..> TCP : connect
-```
-
-### Rendu, interface et VR
-
-```mermaid
-classDiagram
-    direction LR
-    class RenderAPI {
-      <<app.render>>
-      +loadTopology(scenario)
-      +highlightDevice(id, mode)
-      +highlightPacket(eventId)
-      +highlightLink(id)
-      +setLinkLoads(loads)
-      +pickDeviceHit(origin, direction, options)
-      +onFrame(listener)
-      +startXR(session)
-      +setEditMode(on)
-      +packetStyle(protocol, broadcast)
-    }
-    class Scene {
-      +renderer: WebGPURenderer
-      +camera
-      +world
-      +setAnimationLoop()
-    }
-    class DeviceFactory {
-      <<Factory>>
-      +createFallback(device)
-      +loadModel(device)
-      +setHighlight(object, mode)
-    }
-    class PacketAnimator {
-      +update()
-      +select(eventId)
-    }
-    class XRBridge {
-      +prepareXRSession(session)
-    }
-    class UIAPI {
-      <<app.ui>>
-      +select(id)
-      +clear()
-      +getSelection()
-      +onChange(listener)
-      +packets
-      +mode
-      +tabs
-      +modules
-    }
-    class Controls {
-      +getView()
-      +run(command)
-      +togglePlay()
-      +handleKey(event)
-    }
-    class Inspector {
-      +getView()
-      +getPacketView()
-    }
-    class Recommendations {
-      +getView()
-      +choose(id)
-    }
-    class Editor {
-      +addAtCenter(model)
-      +connect(a, b, cable)
-      +setAddress()
-      +chooseRun(id)
-      +play()
-      +saveAs(name)
-      +exportFile()
-      +importText(text)
-    }
-    class TopologyStore {
-      +loadDraft() saveDraft()
-      +list() save() open() remove()
-    }
-    class XRAPI {
-      <<app.xr>>
-      +getCapabilities()
-      +getStatus()
-      +isPresenting()
-      +enter()
-      +exit()
-    }
-    class VrRig {
-      +controlPanel
-      +infoPanels
-      +recoPanel
-      +controllers
-      +dispose()
-    }
-
-    RenderAPI *-- Scene
-    Scene *-- DeviceFactory
-    Scene *-- PacketAnimator
-    Scene ..> XRBridge
-    UIAPI *-- Controls
-    UIAPI *-- Inspector
-    UIAPI *-- Recommendations
-    UIAPI *-- Editor
-    Editor *-- TopologyStore
-    XRAPI ..> RenderAPI : startXR
-    XRAPI *-- VrRig
-    VrRig ..> Controls : même logique
-    VrRig ..> Inspector : même fiche
-    VrRig ..> Recommendations : même contrôleur
-    VrRig ..> UIAPI : select(id)
-    RenderAPI ..> Simulation : abonné au bus
-    UIAPI ..> Simulation : commandes
-```
-
-Patrons utilisés (Observer, Command, State, Strategy, Factory, Façade) et leur rôle : [`architecture.md` §9](architecture.md#9-patrons-de-conception).
+Documentation technique : [architecture.md](architecture.md).

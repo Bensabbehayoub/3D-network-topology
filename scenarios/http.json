@@ -1,294 +1,57 @@
 {
-  "schema": 1,
+  "format": 1,
   "id": "http",
-  "title": "HTTP : charger une page web",
-  "protocol": "http",
-  "description": "Ce que fait un navigateur pour afficher http://www.ecole.test/ : traduire le nom par DNS, ouvrir une connexion TCP vers le port 80, envoyer une requête GET, recevoir la page en plusieurs segments. Une seconde requête réutilise la même connexion et obtient une erreur 404.",
-  "params": {
-    "client": "pc1",
-    "urls": [
-      "http://www.ecole.test/",
-      "http://www.ecole.test/absent"
+  "title": { "fr": "HTTP : charger une page web", "en": "HTTP: loading a web page" },
+  "summary": {
+    "fr": "PC1 demande la page http://www.supcom.tn/. Trois protocoles s'enchaînent : DNS pour trouver l'adresse du serveur, TCP pour ouvrir une connexion fiable, HTTP pour demander et recevoir la page. Une seconde requête demande une page qui n'existe pas.",
+    "en": "PC1 requests the page http://www.supcom.tn/. Three protocols chain together: DNS to find the server's address, TCP to open a reliable connection, HTTP to request and receive the page. A second request asks for a page that does not exist."
+  },
+  "objectives": {
+    "fr": [
+      "Repérer l'ordre obligatoire : DNS, puis TCP, puis HTTP.",
+      "Voir dans l'inspecteur que la requête HTTP est transportée dans un segment TCP, lui-même dans un paquet IP.",
+      "Savoir qu'avec HTTPS, un échange TLS s'intercale après l'ouverture TCP pour chiffrer la suite (non simulé ici)."
+    ],
+    "en": [
+      "Spot the mandatory order: DNS, then TCP, then HTTP.",
+      "See in the inspector that the HTTP request rides inside a TCP segment, itself inside an IP packet.",
+      "Know that with HTTPS, a TLS exchange slots in after the TCP handshake to encrypt what follows (not simulated here)."
     ]
   },
+  "protocols": ["arp", "icmp", "udp", "dns", "tcp", "http"],
   "devices": [
-    {
-      "id": "pc1",
-      "type": "host",
-      "label": "PC 1",
-      "model": "pc-1g",
-      "position": [
-        -9,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:01:10",
-          "ip": "192.168.1.10/24"
-        }
-      ],
-      "gateway": "192.168.1.1",
-      "dns": "192.168.2.53"
-    },
-    {
-      "id": "sw1",
-      "type": "switch",
-      "label": "Switch 1",
-      "model": "sw-24g",
-      "position": [
-        -4.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        }
-      ]
-    },
-    {
-      "id": "r1",
-      "type": "router",
-      "label": "Routeur",
-      "model": "rt-4g",
-      "position": [
-        0,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "g0",
-          "mac": "02:00:00:00:00:a0",
-          "ip": "192.168.1.1/24"
-        },
-        {
-          "name": "g1",
-          "mac": "02:00:00:00:00:a1",
-          "ip": "192.168.2.1/24"
-        }
-      ]
-    },
-    {
-      "id": "sw2",
-      "type": "switch",
-      "label": "Switch 2",
-      "model": "sw-24g",
-      "position": [
-        4.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        },
-        {
-          "name": "p3"
-        }
-      ]
-    },
-    {
-      "id": "dns1",
-      "type": "server",
-      "label": "Serveur DNS",
-      "model": "srv-1g",
-      "position": [
-        9,
-        0,
-        -6
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:02:53",
-          "ip": "192.168.2.53/24"
-        }
-      ],
-      "gateway": "192.168.2.1",
-      "services": [
-        {
-          "name": "dns",
-          "transport": "udp",
-          "port": 53
-        }
-      ],
-      "records": [
-        {
-          "name": "www.ecole.test",
-          "type": "A",
-          "value": "192.168.2.80",
-          "ttl": 300
-        },
-        {
-          "name": "intranet.ecole.test",
-          "type": "A",
-          "value": "192.168.2.80",
-          "ttl": 300
-        }
-      ]
-    },
-    {
-      "id": "web1",
-      "type": "server",
-      "label": "Serveur web",
-      "model": "srv-1g",
-      "position": [
-        10.5,
-        0,
-        4.5
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:02:80",
-          "ip": "192.168.2.80/24"
-        }
-      ],
-      "gateway": "192.168.2.1",
-      "services": [
-        {
-          "name": "http",
-          "transport": "tcp",
-          "port": 80
-        }
-      ],
-      "pages": [
-        {
-          "path": "/",
-          "status": 200,
-          "type": "text/html",
-          "size": 2400,
-          "title": "Accueil du site de l'école"
-        }
-      ]
-    }
+    { "id": "pc1", "type": "host", "name": "PC1", "position": [-6, 0, 0],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:10", "ip": "192.168.1.10", "prefix": 24 }],
+      "dns": "192.168.1.53" },
+    { "id": "sw1", "type": "switch", "name": "SW1", "position": [0, 0, 0] },
+    { "id": "dns1", "type": "server", "name": "DNS1", "position": [6, 0, -3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:53", "ip": "192.168.1.53", "prefix": 24 }],
+      "services": { "dns": { "records": { "www.supcom.tn": "192.168.1.80" } } } },
+    { "id": "web1", "type": "server", "name": "WEB1", "position": [6, 0, 3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:80", "ip": "192.168.1.80", "prefix": 24 }],
+      "services": { "http": { "port": 80, "pages": { "/": { "title": "SUP'COM", "body": "<h1>Bienvenue sur le site de SUP'COM</h1>" } } } } }
   ],
   "links": [
-    {
-      "id": "l1",
-      "a": "pc1:eth0",
-      "b": "sw1:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l2",
-      "a": "sw1:p2",
-      "b": "r1:g0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l3",
-      "a": "r1:g1",
-      "b": "sw2:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l4",
-      "a": "sw2:p2",
-      "b": "dns1:eth0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l5",
-      "a": "sw2:p3",
-      "b": "web1:eth0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    }
+    { "id": "l1", "a": "pc1:eth0", "b": "sw1:p1" },
+    { "id": "l2", "a": "sw1:p2", "b": "dns1:eth0" },
+    { "id": "l3", "a": "sw1:p3", "b": "web1:eth0" }
   ],
   "steps": [
     {
-      "id": "http-start",
-      "title": "Une adresse dans le navigateur",
-      "text": "L'utilisateur de PC 1 tape http://www.ecole.test/. Le navigateur lit l'adresse : protocole HTTP, nom du site www.ecole.test, port 80 par défaut, chemin « / »."
+      "action": "http", "from": "pc1", "url": "http://www.supcom.tn/",
+      "title": { "fr": "1. Charger http://www.supcom.tn/", "en": "1. Load http://www.supcom.tn/" },
+      "explanation": {
+        "fr": "Le navigateur de PC1 ne connaît que le nom du site. Suivez la question DNS, l'ouverture TCP vers le port 80, la requête GET /, la réponse 200 OK, puis la fermeture.",
+        "en": "PC1's browser only knows the site's name. Follow the DNS query, the TCP handshake to port 80, the GET / request, the 200 OK response, then the teardown."
+      }
     },
     {
-      "id": "http-dns",
-      "title": "D'abord DNS",
-      "text": "Pour se connecter, il faut l'adresse IP du site : PC 1 interroge son serveur DNS (192.168.2.53), à travers le routeur."
-    },
-    {
-      "id": "dns-answer",
-      "title": "Réponse DNS",
-      "text": "Le serveur DNS répond : www.ecole.test = 192.168.2.80."
-    },
-    {
-      "id": "http-dns-done",
-      "title": "Adresse connue",
-      "text": "Le navigateur connaît maintenant l'adresse du serveur web. Il ouvre une connexion TCP vers 192.168.2.80, port 80."
-    },
-    {
-      "id": "tcp-syn",
-      "title": "SYN",
-      "text": "Poignée de main TCP, premier temps : PC 1 envoie SYN depuis un port éphémère vers le port 80."
-    },
-    {
-      "id": "tcp-syn-ack",
-      "title": "SYN-ACK",
-      "text": "Le serveur web accepte la connexion : SYN-ACK."
-    },
-    {
-      "id": "tcp-established",
-      "title": "Connexion établie",
-      "text": "PC 1 acquitte : la connexion est ouverte. Il a fallu un aller-retour complet avant d'envoyer la moindre donnée HTTP."
-    },
-    {
-      "id": "http-request-1",
-      "title": "Requête GET",
-      "text": "Le navigateur envoie sa requête : « GET / HTTP/1.1 », avec l'en-tête « Host: www.ecole.test » (un même serveur peut héberger plusieurs sites). Elle tient dans un seul segment."
-    },
-    {
-      "id": "tcp-ack",
-      "title": "Requête acquittée",
-      "text": "Le serveur web acquitte le segment de la requête (ACK). Dans l'autre sens, PC 1 acquittera de même chaque segment de la réponse : TCP fonctionne dans les deux sens sur la même connexion."
-    },
-    {
-      "id": "http-response-200",
-      "title": "Réponse 200 OK",
-      "text": "Le serveur web trouve la page « / » : il répond « HTTP/1.1 200 OK », type text/html, 2400 octets de contenu. Avec ses en-têtes, la réponse fait 2650 octets : trois segments TCP."
-    },
-    {
-      "id": "http-received-1",
-      "title": "Page reçue",
-      "text": "Les trois segments sont arrivés : le navigateur reconstitue la réponse et affiche « Accueil du site de l'école »."
-    },
-    {
-      "id": "http-request-2",
-      "title": "Deuxième requête, même connexion",
-      "text": "Le navigateur demande /absent. En HTTP/1.1 la connexion reste ouverte (connexion persistante) : pas de nouvelle poignée de main, la requête part tout de suite."
-    },
-    {
-      "id": "http-response-404",
-      "title": "404 Not Found",
-      "text": "Le serveur n'a pas de page /absent : il répond « HTTP/1.1 404 Not Found » avec une courte page d'erreur. Le code d'état dit au navigateur ce qui s'est passé."
-    },
-    {
-      "id": "http-not-found-2",
-      "title": "Erreur affichée",
-      "text": "Le navigateur affiche la page d'erreur 404. La connexion TCP, elle, a parfaitement fonctionné : l'erreur vient de l'application."
-    },
-    {
-      "id": "http-close",
-      "title": "Fermeture",
-      "text": "Plus rien à demander : le navigateur ferme la connexion TCP (FIN, FIN-ACK, ACK)."
-    },
-    {
-      "id": "http-summary",
-      "title": "Bilan",
-      "text": "Charger une page a demandé : une résolution DNS (UDP), une poignée de main TCP, une requête et une réponse HTTP, puis une fermeture. Chaque couche s'appuie sur celle du dessous : HTTP sur TCP, TCP sur IP, IP sur Ethernet."
+      "action": "http", "from": "pc1", "url": "http://www.supcom.tn/inconnu",
+      "title": { "fr": "2. Une page qui n'existe pas : 404", "en": "2. A page that does not exist: 404" },
+      "explanation": {
+        "fr": "L'adresse du serveur est déjà dans le cache DNS et dans le cache ARP : PC1 ouvre directement une nouvelle connexion TCP. Le serveur répond 404 Not Found.",
+        "en": "The server's address is already in the DNS cache and the ARP cache: PC1 opens a new TCP connection straight away. The server answers 404 Not Found."
+      }
     }
   ]
 }

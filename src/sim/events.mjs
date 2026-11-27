@@ -1,195 +1,151 @@
-// Khalil (S1) : format d'évènement réseau et bus Observer.
+// CONTRAT COMMUN — toute modification passe par une pull request approuvée par les quatre.
 //
-// CONTRAT D'ÉQUIPE, figé en S1. Toute modification passe par une pull request relue par les quatre.
-// Documentation complète : docs/simulation/contrats.md
-//
-// Le moteur publie tout ce qui se passe sur un seul bus. Les autres pôles s'abonnent
-// (patron Observer) et ne modifient jamais le moteur :
-// - render / packetAnimator (Ayoub) : TOPICS.NETWORK, TOPICS.TICK, TOPICS.RESET
-// - ui (Ramy) : TOPICS.STATE (boutons), TOPICS.STEP (explications), TOPICS.NETWORK (journal)
-// - render (Aziz) : TOPICS.SCENARIO (construire la topologie)
+// Ce fichier fixe le vocabulaire partagé entre la simulation, le rendu 3D et l'interface :
+//   1. les sujets (topics) publiés sur le bus d'évènements ;
+//   2. la forme d'un paquet simulé ;
+//   3. la forme d'une note d'explication ;
+//   4. les fonctions que chaque protocole doit fournir (patron Strategy).
 
-/** Sujets du bus. Toujours utiliser ces constantes, jamais les chaînes à la main. */
-export const TOPICS = Object.freeze({
-  /** Un scénario vient d'être chargé. Charge utile : { scenario, params }. */
-  SCENARIO: 'scenario',
-  /** Un évènement réseau (envoi, réception, perte). Charge utile : NetworkEvent. */
-  NETWORK: 'network',
-  /** Une étape pédagogique commence. Charge utile : { time, step, title, text }. */
-  STEP: 'step',
-  /** L'horloge simulée a avancé. Charge utile : { time }. */
-  TICK: 'tick',
-  /** L'état de la simulation a changé. Charge utile : SimulationState (voir commands.mjs). */
-  STATE: 'state',
-  /** La simulation repart de zéro : effacer paquets, journal et explications. Charge utile : { time: 0 }. */
-  RESET: 'reset',
+/** Sujets publiés sur le bus. La charge utile de chacun est décrite à droite. */
+export const Topics = Object.freeze({
+  SCENARIO_LOADED: 'scenario:loaded', // { scenario }
+  RESET: 'sim:reset',                 // {}
+  STATE: 'state:changed',             // { state, previous }
+  SPEED: 'speed:changed',             // { speed }
+  CLOCK: 'clock:tick',                // { now }                          temps simulé en ms
+  STEP: 'step:started',               // { index, step }                  étape du scénario
+  PACKET_SEND: 'packet:send',         // { tx, packet, from, to, linkId, time, duration, notes }
+  PACKET_RECEIVE: 'packet:receive',   // { tx, packet, device, from, linkId, time, accepted, notes }
+  PACKET_DROP: 'packet:drop',         // { packet, device, time, notes }
+  DEVICE_UPDATE: 'device:update',     // { device, what, time }           what: 'arp' | 'mac' | 'ip' | 'route' | ...
+  NOTE: 'sim:note',                   // { device, time, notes }          explication sans paquet
+  FINISHED: 'sim:finished',           // { now }
+  SELECT: 'ui:select',                // { kind: 'device' | 'packet' | null, id?, packet? }   publié par l'interface
 });
 
-/** Types d'évènements réseau. */
-export const EVENT_TYPES = Object.freeze({
-  /** Le paquet quitte `source` par le lien `link` ; il arrivera à `arrival`. */
-  SEND: 'send',
-  /** Le paquet arrive sur `destination`. */
-  RECEIVE: 'receive',
-  /** Le paquet est perdu ou jeté (TTL nul, pas de route, lien absent...) ; voir `reason`. */
-  DROP: 'drop',
-});
+/** Les neuf familles de paquets affichées (une couleur chacune, voir packetStyles.mjs). */
+export const PROTOCOL_IDS = Object.freeze([
+  'arp', 'icmp', 'ip', 'udp', 'tcp', 'dns', 'dhcp', 'http', 'ipv6',
+]);
 
-const TYPES = new Set(Object.values(EVENT_TYPES));
+/** Durées en millisecondes de temps simulé. */
+export const HOP_DURATION = 1000;  // traversée d'un câble
+export const PROCESS_DELAY = 200;  // temps de traitement d'un équipement avant d'émettre
 
 /**
- * Paquet simulé. Seuls `id`, `protocol` et `type` sont obligatoires ; les en-têtes absents
- * valent null (par exemple pas d'en-tête IP pour ARP).
- *
- * @typedef {object} Packet
- * @property {string} id identifiant unique dans la simulation ('p1', 'p2'...)
- * @property {string} protocol nom du protocole ('arp', 'icmp'...) : choisit couleur et describe()
- * @property {string} type type de message propre au protocole ('request', 'reply', 'syn'...)
- * @property {{ src: string, dst: string } | null} [eth] couche 2 : adresses MAC (dst 'ff:ff:ff:ff:ff:ff' = broadcast)
- * @property {{ src: string, dst: string, ttl: number } | null} [ip] couche 3
- * @property {{ src: number, dst: number, flags?: string[] } | null} [transport] couche 4 : ports, indicateurs TCP
- * @property {object} [data] contenu simplifié propre au protocole (lu seulement par son describe())
+ * @typedef {Object} Packet  Trame simulée (simplifiée) qui circule sur un câble.
+ * @property {string} id        identifiant unique de la trame
+ * @property {string} flow      identifiant du message d'origine (conservé de saut en saut)
+ * @property {string} protocol  famille affichée, une valeur de PROTOCOL_IDS
+ * @property {string} label     nom court du message, ex. « ARP Request »
+ * @property {'unicast'|'broadcast'|'multicast'} cast
+ * @property {{src:string,dst:string,type:string}} eth   en-tête Ethernet
+ * @property {Object} [arp]   { op, senderMac, senderIp, targetMac, targetIp }
+ * @property {Object} [ip]    { src, dst, ttl, proto }
+ * @property {Object} [icmp]  { type, code, name, id, seq }
+ * @property {Object} [udp]   { srcPort, dstPort }
+ * @property {Object} [tcp]   { srcPort, dstPort, flags, seq, ack, len }
+ * @property {Object} [dns] @property {Object} [dhcp] @property {Object} [http] @property {Object} [ipv6]
+ * @property {string} [data]  contenu simplifié
+ * @property {Note} [explain] explication du message, posée par le protocole émetteur
  */
 
 /**
- * Évènement réseau publié sur TOPICS.NETWORK. Objet gelé : ne jamais le modifier.
- *
- * @typedef {object} NetworkEvent
- * @property {number} id numéro croissant, unique dans une exécution
- * @property {number} time instant simulé, en millisecondes
- * @property {'send'|'receive'|'drop'} type
- * @property {string|null} source équipement émetteur
- * @property {string|null} sourceInterface interface de sortie
- * @property {string|null} destination équipement récepteur (null pour une perte sur place)
- * @property {string|null} destinationInterface interface d'arrivée
- * @property {string|null} link id du lien emprunté
- * @property {number|null} arrival instant d'arrivée prévu (send seulement) : permet d'animer le trajet
- * @property {Packet} packet
- * @property {string|null} step id de l'étape pédagogique (scenario.steps[].id) liée à ce message
- * @property {string|null} reason raison de la perte (drop seulement)
- * @property {number|null} bytes taille de la trame en octets (send seulement, phase 5 ; null sans mesure)
- * @property {number|null} transmitted instant où la trame a fini de partir (send seulement) : time + durée d'émission
+ * @typedef {Object} Note  Explication affichée à l'utilisateur.
+ * @property {string} key      clé de texte, ex. « arp.request » (voir `texts` des protocoles)
+ * @property {Object} [params] valeurs injectées dans le texte, ex. { ip: '192.168.1.1' }
  */
 
-/**
- * Construit un évènement réseau valide et gelé.
- * @param {Partial<NetworkEvent> & { id: number, time: number, type: string, packet: Packet }} fields
- * @returns {Readonly<NetworkEvent>}
- */
-export function createEvent(fields) {
-  const { id, time, type, packet } = fields;
-  if (!Number.isInteger(id)) throw new TypeError('évènement : id entier attendu');
-  if (!Number.isFinite(time) || time < 0) throw new TypeError(`évènement ${id} : time doit être un nombre ≥ 0`);
-  if (!TYPES.has(type)) throw new TypeError(`évènement ${id} : type inconnu "${type}"`);
-  assertPacket(packet);
-  if (type === EVENT_TYPES.SEND && !(Number.isFinite(fields.arrival) && fields.arrival >= time)) {
-    throw new TypeError(`évènement ${id} : un envoi doit préciser arrival ≥ time`);
-  }
+/** Crée une note d'explication. */
+export function note(key, params = {}) {
+  return { key, params };
+}
 
-  return Object.freeze({
-    id,
-    time,
-    type,
-    source: fields.source ?? null,
-    sourceInterface: fields.sourceInterface ?? null,
-    destination: fields.destination ?? null,
-    destinationInterface: fields.destinationInterface ?? null,
-    link: fields.link ?? null,
-    arrival: type === EVENT_TYPES.SEND ? fields.arrival : null,
-    packet,
-    step: fields.step ?? null,
-    reason: type === EVENT_TYPES.DROP ? (fields.reason ?? 'inconnue') : null,
-    bytes: type === EVENT_TYPES.SEND && Number.isFinite(fields.bytes) ? fields.bytes : null,
-    transmitted: type === EVENT_TYPES.SEND ? (Number.isFinite(fields.transmitted) ? fields.transmitted : time) : null,
-  });
+/** Type de diffusion déduit de l'adresse MAC de destination. */
+export function castOf(dstMac) {
+  const mac = String(dstMac || '').toUpperCase();
+  if (mac === 'FF:FF:FF:FF:FF:FF') return 'broadcast';
+  if ((parseInt(mac.slice(0, 2), 16) & 1) === 1) return 'multicast';
+  return 'unicast';
 }
 
 /**
- * Vérifie le minimum exigé d'un paquet.
- * @param {unknown} packet
+ * Crée un paquet conforme au contrat. `id` est fourni par le réseau simulé pour rester
+ * déterministe (voir Network.packet()).
+ * @returns {Packet}
  */
-export function assertPacket(packet) {
-  if (!packet || typeof packet !== 'object') throw new TypeError('paquet manquant');
-  for (const key of ['id', 'protocol', 'type']) {
-    if (typeof packet[key] !== 'string' || packet[key] === '') {
-      throw new TypeError(`paquet : champ "${key}" (chaîne non vide) obligatoire`);
+export function createPacket(fields, id) {
+  const packet = { flow: id, ...fields, id };
+  if (!packet.flow) packet.flow = id;
+  if (packet.eth) packet.cast = castOf(packet.eth.dst);
+  const errors = validatePacket(packet);
+  if (errors.length) throw new Error('Paquet invalide : ' + errors.join(' ; '));
+  return packet;
+}
+
+/** Vérifie la forme d'un paquet ; retourne la liste des erreurs (vide si tout va bien). */
+export function validatePacket(packet) {
+  const errors = [];
+  if (!packet || typeof packet !== 'object') return ['le paquet doit être un objet'];
+  if (!packet.id) errors.push('id manquant');
+  if (!PROTOCOL_IDS.includes(packet.protocol)) errors.push(`protocole inconnu « ${packet.protocol} »`);
+  if (!packet.label) errors.push('label manquant');
+  if (!packet.eth || !packet.eth.src || !packet.eth.dst || !packet.eth.type) {
+    errors.push('en-tête eth incomplet (src, dst, type)');
+  }
+  if (packet.ip && (!packet.ip.src || !packet.ip.dst || typeof packet.ip.ttl !== 'number')) {
+    errors.push('en-tête ip incomplet (src, dst, ttl)');
+  }
+  return errors;
+}
+
+/**
+ * CONTRAT D'UN PROTOCOLE (patron Strategy).
+ * Chaque fichier src/sim/protocols/<id>.mjs exporte par défaut un objet de cette forme :
+ *
+ *   id        {string}    identifiant, égal au nom du fichier (ex. 'arp')
+ *   name      {string}    nom affiché (ex. 'ARP')
+ *   layer     {string}    'liaison' | 'réseau' | 'transport' | 'application'
+ *   requires  {string[]}  protocoles dont il dépend (chargés automatiquement)
+ *   actions   {string[]}  actions de scénario qu'il sait lancer (ex. ['ping'])
+ *   texts     {Object}    textes d'explication : { 'arp.request': { fr: '…', en: '…' } }
+ *   install(device, net)  appelé pour chaque équipement à la construction du réseau ;
+ *                         le protocole y branche ses réceptions : device.on('eth:ARP', fn)
+ *   start(net, step)      lance une action du scénario (obligatoire si `actions` n'est pas vide)
+ *   describe(packet)      lignes pour l'inspecteur : [{ label: {fr, en}, value }]
+ *   table(device)         (facultatif) tableau d'état à afficher dans le panneau d'infos :
+ *                         { id, title: {fr, en}, columns: [{fr, en}], rows: [[…]] } ou null
+ */
+export const PROTOCOL_CONTRACT = Object.freeze({
+  required: ['id', 'name', 'layer', 'texts', 'install', 'describe'],
+  layers: ['liaison', 'réseau', 'transport', 'application'],
+});
+
+/** Vérifie qu'un protocole respecte le contrat ; retourne la liste des erreurs. */
+export function validateProtocol(protocol) {
+  const errors = [];
+  if (!protocol || typeof protocol !== 'object') return ['le protocole doit être un objet'];
+  for (const key of PROTOCOL_CONTRACT.required) {
+    if (protocol[key] === undefined) errors.push(`« ${key} » manquant`);
+  }
+  if (protocol.layer && !PROTOCOL_CONTRACT.layers.includes(protocol.layer)) {
+    errors.push(`couche inconnue « ${protocol.layer} »`);
+  }
+  for (const fn of ['install', 'describe']) {
+    if (protocol[fn] !== undefined && typeof protocol[fn] !== 'function') errors.push(`« ${fn} » doit être une fonction`);
+  }
+  if (protocol.actions && protocol.actions.length && typeof protocol.start !== 'function') {
+    errors.push('« start » est obligatoire quand « actions » est renseigné');
+  }
+  for (const [key, text] of Object.entries(protocol.texts || {})) {
+    if (!text || typeof text.fr !== 'string' || typeof text.en !== 'string') {
+      errors.push(`texte « ${key} » : il faut une version fr et une version en`);
     }
   }
+  return errors;
 }
 
-/** Adresse MAC de diffusion. */
-export const BROADCAST_MAC = 'ff:ff:ff:ff:ff:ff';
-
-/**
- * @param {Packet} packet
- * @returns {boolean} vrai si le paquet est diffusé à tout le segment (couleur/aspect différents au rendu)
- */
-export function isBroadcast(packet) {
-  return packet?.eth?.dst?.toLowerCase() === BROADCAST_MAC;
-}
-
-/**
- * Bus d'évènements (patron Observer).
- *
- * - on(topic, listener) renvoie une fonction de désabonnement ;
- * - un abonné qui lève une erreur n'empêche pas les autres d'être prévenus ;
- * - les abonnés sont appelés dans l'ordre d'abonnement, de façon synchrone.
- */
-export function createBus() {
-  /** @type {Map<string, Set<Function>>} */
-  const listeners = new Map();
-  const known = new Set(Object.values(TOPICS));
-
-  function check(topic) {
-    if (!known.has(topic)) throw new TypeError(`bus : sujet inconnu "${topic}" (voir TOPICS)`);
-  }
-
-  return {
-    /**
-     * @param {string} topic une valeur de TOPICS
-     * @param {(payload: any) => void} listener
-     * @returns {() => void} désabonnement
-     */
-    on(topic, listener) {
-      check(topic);
-      if (typeof listener !== 'function') throw new TypeError('bus : listener doit être une fonction');
-      if (!listeners.has(topic)) listeners.set(topic, new Set());
-      listeners.get(topic).add(listener);
-      return () => listeners.get(topic)?.delete(listener);
-    },
-
-    /** Abonnement à un seul message. */
-    once(topic, listener) {
-      const off = this.on(topic, (payload) => {
-        off();
-        listener(payload);
-      });
-      return off;
-    },
-
-    off(topic, listener) {
-      listeners.get(topic)?.delete(listener);
-    },
-
-    emit(topic, payload) {
-      check(topic);
-      // Copie : un abonné peut se désabonner pendant l'envoi.
-      for (const listener of [...(listeners.get(topic) ?? [])]) {
-        try {
-          listener(payload);
-        } catch (error) {
-          console.error(`bus : un abonné à "${topic}" a échoué :`, error);
-        }
-      }
-    },
-
-    /** Nombre d'abonnés (utile aux tests). */
-    count(topic) {
-      return listeners.get(topic)?.size ?? 0;
-    },
-
-    clear() {
-      listeners.clear();
-    },
-  };
+/** Remplace les {param} d'un texte par leurs valeurs. */
+export function formatText(template, params = {}) {
+  return String(template).replace(/\{(\w+)\}/g, (all, name) => (params[name] !== undefined ? params[name] : all));
 }

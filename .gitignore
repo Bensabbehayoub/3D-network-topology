@@ -1,4 +1,13 @@
+# Dépendances et fichiers de travail
 node_modules/
 .DS_Store
 Thumbs.db
-precache-manifest.js
+*.log
+.vscode/
+.idea/
+
+# Généré par tools/generate-precache.mjs (lancé par « npm start » et par la CI)
+precache-manifest.mjs
+
+# Dossier assemblé par la CI pour GitHub Pages
+_site/

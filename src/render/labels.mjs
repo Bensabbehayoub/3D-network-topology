@@ -1,26 +1,82 @@
-import * as THREE from '../../vendor/three/build/three.webgpu.js';
+// Étiquettes : du texte dessiné dans un canevas 2D puis affiché sur un « sprite », un
+// rectangle qui fait toujours face à la caméra (donc lisible sous tous les angles, VR comprise).
 
-export function labelLines(device){
- const name=device.label?.trim()||device.id;const ip=typeof device.ip==='string'?device.ip.trim():'';return ip?[name,ip]:[name];
+import * as THREE from 'three';
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const TITLE_PX = 46;
+const LINE_PX = 34;
+const PADDING = 18;
+
+function draw(canvas, lines, { color, background, accent }) {
+  const context = canvas.getContext('2d');
+  const fonts = lines.map((line, i) => `${i === 0 ? '600 ' + TITLE_PX : LINE_PX}px ${FONT}`);
+  let width = 0;
+  lines.forEach((line, i) => {
+    context.font = fonts[i];
+    width = Math.max(width, context.measureText(line).width);
+  });
+  const height = lines.reduce((sum, line, i) => sum + (i === 0 ? TITLE_PX : LINE_PX) * 1.25, 0);
+  canvas.width = Math.ceil(width + PADDING * 2);
+  canvas.height = Math.ceil(height + PADDING * 1.4);
+
+  context.fillStyle = background;
+  context.beginPath();
+  context.roundRect(0, 0, canvas.width, canvas.height, 16);
+  context.fill();
+  if (accent) {
+    context.fillStyle = accent;
+    context.fillRect(0, 0, 10, canvas.height);
+  }
+  context.textAlign = 'center';
+  context.textBaseline = 'top';
+  let y = PADDING * 0.7;
+  lines.forEach((line, i) => {
+    context.font = fonts[i];
+    context.fillStyle = i === 0 ? color : '#a5b4cb';
+    context.fillText(line, canvas.width / 2, y);
+    y += (i === 0 ? TITLE_PX : LINE_PX) * 1.25;
+  });
 }
-export function formatDeviceLabel(device){return labelLines(device).join('\n');}
 
-function makeSprite(device,documentRef){
- const lines=labelLines(device),canvas=documentRef.createElement('canvas'),scale=Math.min(globalThis.devicePixelRatio||1,2);canvas.width=384*scale;canvas.height=(lines.length===2?112:76)*scale;
- const context=canvas.getContext('2d');context.scale(scale,scale);const width=canvas.width/scale,height=canvas.height/scale;
- context.fillStyle='rgba(7, 16, 29, .88)';context.strokeStyle='rgba(102, 190, 242, .8)';context.lineWidth=2;context.beginPath();
- if(typeof context.roundRect==='function')context.roundRect(2,2,width-4,height-4,12);else context.rect(2,2,width-4,height-4);context.fill();context.stroke();
- context.textAlign='center';context.textBaseline='middle';context.fillStyle='#f4f9ff';context.font='600 28px system-ui, sans-serif';context.fillText(lines[0],width/2,lines.length===2?34:height/2);
- if(lines[1]){context.fillStyle='#91d5ff';context.font='22px ui-monospace, monospace';context.fillText(lines[1],width/2,77);}
- const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.minFilter=THREE.LinearFilter;
- const material=new THREE.SpriteMaterial({map:texture,transparent:true,depthWrite:false});const sprite=new THREE.Sprite(material);sprite.name=`Label ${device.id}`;sprite.scale.set(3.0,3.0*height/width,1);sprite.userData={deviceId:device.id,labelText:formatDeviceLabel(device)};return sprite;
+function fit(sprite) {
+  const { canvas, size } = sprite.userData;
+  const height = (canvas.height / 100) * 0.56 * size;
+  sprite.scale.set(height * (canvas.width / canvas.height), height, 1);
 }
 
-/** Creates billboard labels once; refresh only repositions existing sprites. */
-export function createLabelLayer(devicesData,devices,{documentRef=globalThis.document}={}){
- const group=new THREE.Group();group.name='Device labels';const labels=new Map();const canDraw=typeof documentRef?.createElement==='function';
- if(canDraw)for(const device of devicesData){const sprite=makeSprite(device,documentRef);labels.set(device.id,sprite);group.add(sprite);}
- const refresh=()=>{for(const [id,sprite] of labels){const root=devices.get(id);if(!root)continue;const height=root.userData.bounds?.y??1;sprite.position.set(root.position.x,root.position.y+height+.48,root.position.z);}};
- refresh();let disposed=false;
- return {group,labels,refresh,dispose(){if(disposed)return;disposed=true;for(const sprite of labels.values()){sprite.material.map?.dispose();sprite.material.dispose();}labels.clear();group.clear();}};
+/**
+ * Crée une étiquette. `lines` : première ligne en gras (le nom), les suivantes en plus petit.
+ * @param {Object} [options] size (facteur de taille), color, background, accent (couleur du liseré)
+ */
+export function createLabel(lines, options = {}) {
+  const style = { size: 1, color: '#f1f5f9', background: 'rgba(15, 23, 42, 0.86)', accent: null, ...options };
+  const canvas = document.createElement('canvas');
+  draw(canvas, lines, style);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  // toneMapped: false — une étiquette est un élément d'interface : ses couleurs restent exactes.
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, toneMapped: false }));
+  sprite.renderOrder = 10;
+  sprite.raycast = () => {}; // une étiquette ne se sélectionne pas : le clic la traverse
+  sprite.userData = { canvas, style, size: style.size, lines: lines.join('\n') };
+  fit(sprite);
+  return sprite;
+}
+
+/** Change le texte d'une étiquette existante (ex. adresse IP reçue par DHCP). */
+export function updateLabel(sprite, lines) {
+  if (sprite.userData.lines === lines.join('\n')) return;
+  draw(sprite.userData.canvas, lines, sprite.userData.style);
+  sprite.userData.lines = lines.join('\n');
+  sprite.material.map.dispose();
+  sprite.material.map = new THREE.CanvasTexture(sprite.userData.canvas);
+  sprite.material.map.colorSpace = THREE.SRGBColorSpace;
+  fit(sprite);
+}
+
+/** Change la taille d'une étiquette (les étiquettes sont agrandies en VR). */
+export function resizeLabel(sprite, size) {
+  sprite.userData.size = size;
+  fit(sprite);
 }

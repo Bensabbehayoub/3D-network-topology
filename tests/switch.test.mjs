@@ -1,47 +1,66 @@
-// Tests du switch (src/sim/devices/switch.mjs) : apprentissage, inondation, transmission, filtrage.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { Topics } from '../src/sim/events.mjs';
+import { loadSim, play, sends, noteKeys, missingFor } from './helpers.mjs';
 
-import switchBehaviour, { macTable } from '../src/sim/devices/switch.mjs';
-import { fakeCtx, frame, LAN } from './fakeCtx.mjs';
+// Ces tests jouent le scénario « ping » : ils attendent que toutes ses pièces soient dans le dépôt.
+const skip = missingFor('ping');
 
-const sw = LAN.devices.find((d) => d.id === 'sw1');
-const PC1 = '02:00:00:00:00:01';
-const PC2 = '02:00:00:00:00:02';
+const only = (index) => (scenario) => ({ ...scenario, steps: [scenario.steps[index]] });
 
-test('diffusion : apprise, puis recopiée sur les autres ports reliés seulement', () => {
-  const { ctx, sent, explained } = fakeCtx(LAN);
-  const handled = switchBehaviour.onReceive(sw, frame({ eth: { src: PC1, dst: 'ff:ff:ff:ff:ff:ff' } }), ctx, { interface: 'p1' });
-  assert.equal(handled, true, 'le protocole n\'est jamais appelé pour un switch');
-  assert.deepEqual(sent.map((s) => s.interface), ['p2', 'p3'], 'ni le port d\'arrivée, ni p4 non relié');
-  assert.deepEqual([...macTable(ctx, 'sw1')], [[PC1, 'p1']]);
-  assert.deepEqual(explained, ['switch-learn', 'switch-flood']);
-  assert.equal(sent[0].packet.id, 'f1', 'la trame est recopiée telle quelle');
+test('switch : apprend les adresses MAC source port par port', { skip }, async () => {
+  const { sim, events } = await play('ping', only(0));
+  const table = sim.device('sw1').macTable;
+  assert.equal(table.get('02:00:00:00:01:10'), 'p1');
+  assert.equal(table.get('02:00:00:00:01:11'), 'p2');
+  assert.equal(table.size, 2);
+  assert.ok(events.some((e) => e.topic === Topics.DEVICE_UPDATE && e.device === 'sw1' && e.what === 'mac'));
+  assert.deepEqual(sim.device('sw1').tables()[0].rows, [['02:00:00:00:01:10', 'p1'], ['02:00:00:00:01:11', 'p2']]);
 });
 
-test('MAC inconnue : inondation ; MAC connue : un seul port ; même port : filtrage', () => {
-  const { ctx, sent, explained } = fakeCtx(LAN);
-  switchBehaviour.onReceive(sw, frame({ eth: { src: PC1, dst: PC2 } }), ctx, { interface: 'p1' });
-  assert.deepEqual(sent.map((s) => s.interface), ['p2', 'p3'], 'PC 2 pas encore appris');
-  sent.length = 0;
-  switchBehaviour.onReceive(sw, frame({ eth: { src: PC2, dst: PC1 } }), ctx, { interface: 'p2' });
-  assert.deepEqual(sent.map((s) => s.interface), ['p1'], 'PC 1 appris sur p1');
-  assert.ok(explained.includes('switch-forward-sw1'), 'étape propre à cet équipement préférée');
-  sent.length = 0;
-  switchBehaviour.onReceive(sw, frame({ eth: { src: '02:00:00:00:00:99', dst: PC1 } }), ctx, { interface: 'p1' });
-  assert.deepEqual(sent, [], 'destinataire derrière le port d\'arrivée : rien à transmettre');
+test('switch : une diffusion sort par tous les ports sauf celui d\'arrivée', { skip }, async () => {
+  const { sim, events } = await play('ping', only(0));
+  const all = sends(events, sim);
+  assert.ok(all.includes('SW1>PC2 ARP Request'));
+  assert.ok(all.includes('SW1>R1 ARP Request'));
+  assert.ok(!all.includes('SW1>PC1 ARP Request'), 'jamais renvoyée vers l\'émetteur');
+  assert.ok(noteKeys(events).includes('switch.flood.broadcast'));
 });
 
-test('un équipement qui change de port est réappris ; les explications ne sont données qu\'une fois', () => {
-  const { ctx, explained } = fakeCtx(LAN);
-  switchBehaviour.onReceive(sw, frame({ eth: { src: PC1, dst: 'ff:ff:ff:ff:ff:ff' } }), ctx, { interface: 'p1' });
-  switchBehaviour.onReceive(sw, frame({ eth: { src: PC1, dst: 'ff:ff:ff:ff:ff:ff' } }), ctx, { interface: 'p3' });
-  assert.equal(macTable(ctx, 'sw1').get(PC1), 'p3');
-  assert.deepEqual(explained, ['switch-learn', 'switch-flood']);
+test('switch : destination connue, un seul port de sortie', { skip }, async () => {
+  const { sim, events } = await play('ping', only(0));
+  const all = sends(events, sim);
+  assert.equal(all.filter((line) => line.startsWith('SW1>') && line.endsWith('ICMP Echo Request')).length, 1);
+  assert.equal(all.filter((line) => line.startsWith('SW1>') && line.endsWith('ARP Reply')).length, 1);
+  assert.ok(noteKeys(events).includes('switch.forward'));
 });
 
-test('trame sans en-tête Ethernet : ignorée', () => {
-  const { ctx, sent } = fakeCtx(LAN);
-  assert.equal(switchBehaviour.onReceive(sw, frame({}), ctx, { interface: 'p1' }), true);
-  assert.deepEqual(sent, []);
+test('switch : destination inconnue, la trame est inondée', { skip }, async () => {
+  const { sim, events } = await loadSim('ping', (scenario) => ({ ...scenario, steps: [] }));
+  const pc1 = sim.device('pc1');
+  const frame = sim.network.packet({
+    protocol: 'ip', label: 'Trame test',
+    eth: { src: '02:00:00:00:01:10', dst: '02:00:00:00:01:77', type: 'IPv4' },
+    ip: { src: '192.168.1.10', dst: '192.168.1.77', ttl: 64, proto: 'TEST' },
+  });
+  sim.network.transmit(pc1, 'eth0', frame);
+  sim.engine.runToEnd();
+  assert.deepEqual(sends(events, sim), ['PC1>SW1 Trame test', 'SW1>PC2 Trame test', 'SW1>R1 Trame test']);
+  const keys = noteKeys(events);
+  assert.ok(keys.includes('switch.flood.unknown'));
+  assert.ok(keys.includes('host.notForMe'), 'les hôtes qui ne sont pas destinataires ignorent la trame');
+});
+
+test('switch : une trame dont la destination est sur le port d\'arrivée n\'est pas relayée', { skip }, async () => {
+  const { sim, events } = await loadSim('ping', (scenario) => ({ ...scenario, steps: [] }));
+  const sw1 = sim.device('sw1');
+  sw1.macTable.set('02:00:00:00:01:55', 'p1');
+  const frame = sim.network.packet({
+    protocol: 'ip', label: 'Trame test',
+    eth: { src: '02:00:00:00:01:10', dst: '02:00:00:00:01:55', type: 'IPv4' },
+  });
+  const result = sw1.receive(frame, 'p1');
+  sim.engine.runToEnd();
+  assert.equal(sends(events, sim).length, 0);
+  assert.ok(result.notes.some((n) => n.key === 'switch.filter'));
 });

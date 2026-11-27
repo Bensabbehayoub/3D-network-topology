@@ -1,34 +1,15 @@
-// Pôle xr : appelé en dernier par main.js, après sim, render et ui.
+// Mode VR (WebXR) — point d'entrée appelé par main.mjs.
 //
-// - session.mjs : détection de la WebXR Device API, statut HTML dans #xr-slot, entrée et sortie
-//   de la session immersive-vr (app.render.startXR).
-// - vrRig.mjs : interface de la session VR, créée à l'entrée et détruite à la sortie :
-//   panneau de commandes (vrPanel.mjs), fiche d'équipement et explications (infoPanels.mjs),
-//   rayons et sélection à la manette (controllers.mjs).
-// Sans WebXR, rien de tout cela n'est créé : l'application reste en mode 2D.
-import { mount } from './session.mjs';
-import { createVrRig } from './vrRig.mjs';
+// Ce fichier vérifie si une session « immersive-vr » est possible (vrai casque ou
+// extension Immersive Web Emulator) puis confie le bouton et la session à session.mjs.
 
-export { detectCapabilities, describeStatus, capabilityRows } from './session.mjs';
+import { isVRSupported } from './support.mjs';
+import { initVRSession } from './session.mjs';
 
-/**
- * @param {object} [app] objet partagé rempli par main.js
- * @returns {Promise<object>} API du pôle xr (getCapabilities, getStatus, enter, exit, isPresenting)
- */
-export async function init(app = {}) {
-  const container = globalThis.document?.getElementById('xr-slot');
-  if (!container) return { available: false };
-
-  let rig = null;
-  const hooks = {
-    onSessionStart(session) {
-      rig?.dispose();
-      rig = createVrRig(app, session);
-    },
-    onSessionEnd() {
-      rig?.dispose();
-      rig = null;
-    },
-  };
-  return { available: true, ...(await mount(container, app, globalThis, hooks)) };
+export async function initXR(app) {
+  const slot = document.getElementById('xr-slot');
+  app.xr = { supported: false, session: null };
+  // La VR fonctionne avec les deux moteurs, WebGPU compris (src/xr/gpuBridge.mjs).
+  app.xr.supported = await isVRSupported();
+  initVRSession(app, slot);
 }

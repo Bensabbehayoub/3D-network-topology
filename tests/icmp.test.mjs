@@ -1,87 +1,86 @@
-// Tests du ping (src/sim/protocols/icmp.mjs) avec le vrai moteur et les vrais équipements.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { Topics } from '../src/sim/events.mjs';
+import icmp, { targetIp } from '../src/sim/protocols/icmp.mjs';
+import { loadSim, play, sends, noteKeys, missingFor } from './helpers.mjs';
 
-import { validateScenario } from '../simulation.mjs';
-import icmp from '../src/sim/protocols/icmp.mjs';
-import { frameSize, transmissionTime } from '../src/sim/traffic.mjs';
-import { play, readScenario, variant } from './netRun.mjs';
+// Ces tests jouent le scénario « ping » : ils attendent que toutes ses pièces soient dans le dépôt.
+const skip = missingFor('ping');
 
-const ofType = (run, type) => run.events.filter((e) => e.type === 'send' && e.packet.type === type);
+const only = (index) => (scenario) => ({ ...scenario, steps: [scenario.steps[index]] });
+const icmpSends = (events) => events.filter((e) => e.topic === Topics.PACKET_SEND && e.packet.icmp);
 
-test('scenarios/ping.json : ARP des deux côtés du routeur, puis deux échanges d\'écho', async () => {
-  const scenario = await readScenario('ping');
-  assert.deepEqual(validateScenario(scenario).errors, []);
-  const run = await play(scenario);
-  assert.deepEqual(run.steps, scenario.steps.map((step) => step.id), 'chaque étape du scénario est expliquée, dans l\'ordre');
-  assert.equal(run.drops.length, 0);
-
-  // Première requête : ARP de PC 1 pour sa passerelle, ARP du routeur pour PC 2.
-  const arpRequests = ofType(run, 'request').filter((e) => e.packet.protocol === 'arp');
-  assert.deepEqual([...new Set(arpRequests.map((e) => e.packet.data.targetIp))], ['192.168.1.1', '192.168.2.20']);
-  // Deuxième requête : aucune nouvelle diffusion ARP après la première réponse.
-  const firstReply = ofType(run, 'echo-reply')[0].time;
-  assert.ok(run.events.filter((e) => e.packet.protocol === 'arp' && e.time > firstReply).length === 0, 'caches ARP réutilisés');
-
-  // TTL : 64 au départ, 63 après le routeur ; MAC Ethernet changée à chaque segment, IP inchangées.
-  const request = ofType(run, 'echo-request').filter((e) => e.packet.data.sequence === 1);
-  assert.deepEqual(request.map((e) => `${e.source}:${e.packet.ip.ttl}`), ['pc1:64', 'sw1:64', 'r1:63', 'sw2:63']);
-  assert.deepEqual(request.map((e) => e.packet.eth.dst), ['02:00:00:00:00:a0', '02:00:00:00:00:a0', '02:00:00:00:02:20', '02:00:00:00:02:20']);
-  assert.ok(request.every((e) => e.packet.ip.src === '192.168.1.10' && e.packet.ip.dst === '192.168.2.20'));
-  assert.equal(new Set(request.map((e) => e.packet.id)).size, 1, 'même paquet de bout en bout');
-
-  // Temps aller-retour : 8 trajets de 400 ms + temps d'émission des trames (1 Gb/s, temps ralenti).
-  // Le premier compte aussi l'ARP du routeur vers PC 2 (4 trajets et 4 trames de plus).
-  const replies = ofType(run, 'echo-reply').filter((e) => e.destination === 'pc1');
-  const sent = ofType(run, 'echo-request').filter((e) => e.source === 'pc1');
-  const arp = transmissionTime(64, 1000);
-  const echo = transmissionTime(frameSize(sent[0].packet), 1000);
-  const rtt = replies.map((e, i) => e.arrival - sent[i].time);
-  assert.ok(Math.abs(rtt[0] - (4800 + 4 * arp + 8 * echo)) < 1e-6, String(rtt[0]));
-  assert.ok(Math.abs(rtt[1] - (3200 + 8 * echo)) < 1e-6, String(rtt[1]));
+test('ICMP : ping dans le même réseau (demande puis réponse)', { skip }, async () => {
+  const { sim, events } = await play('ping', only(0));
+  const lines = sends(events, sim).filter((line) => line.includes('ICMP'));
+  assert.deepEqual(lines, [
+    'PC1>SW1 ICMP Echo Request', 'SW1>PC2 ICMP Echo Request',
+    'PC2>SW1 ICMP Echo Reply', 'SW1>PC1 ICMP Echo Reply',
+  ]);
+  const [request, , reply] = icmpSends(events).map((e) => e.packet);
+  assert.deepEqual(request.icmp, { type: 8, code: 0, name: 'Echo Request', id: 1, seq: 1 });
+  assert.equal(request.ip.src, '192.168.1.10');
+  assert.equal(request.ip.dst, '192.168.1.11');
+  assert.equal(request.ip.ttl, 64);
+  assert.equal(reply.icmp.type, 0);
+  assert.equal(reply.icmp.seq, request.icmp.seq);
+  assert.equal(reply.ip.dst, '192.168.1.10');
+  assert.equal(reply.data, request.data, 'la réponse renvoie les mêmes données');
+  assert.ok(noteKeys(events).includes('icmp.success'));
+  assert.equal(sim.device('pc1').ping.received, 1);
 });
 
-test('scenarios/ttl.json : TTL 1 → le premier routeur détruit le paquet et prévient PC 1', async () => {
-  const scenario = await readScenario('ttl');
-  assert.deepEqual(validateScenario(scenario).errors, []);
-  const run = await play(scenario);
-  assert.deepEqual(run.steps, scenario.steps.map((step) => step.id));
-  assert.equal(run.drops.length, 1);
-  assert.equal(run.drops[0].source, 'r1');
-  assert.equal(run.drops[0].reason, 'TTL expiré');
-  const error = ofType(run, 'time-exceeded');
-  assert.deepEqual(error.map((e) => `${e.source}→${e.destination}`), ['r1→sw1', 'sw1→pc1']);
-  assert.equal(error[0].packet.ip.src, '192.168.1.1', 'envoyé depuis l\'interface d\'arrivée');
-  assert.deepEqual(error[0].packet.data.original, { id: run.drops[0].packet.id, protocol: 'icmp', type: 'echo-request', src: '192.168.1.10', dst: '192.168.3.10' });
-  assert.ok(!run.events.some((e) => e.destination === 'srv1' && e.packet.protocol === 'icmp'), 'le serveur ne reçoit rien');
+test('ICMP : ping à travers le routeur, adresses IP conservées de bout en bout', { skip }, async () => {
+  const { sim, events } = await play('ping', only(1));
+  const lines = sends(events, sim).filter((line) => line.includes('ICMP'));
+  assert.deepEqual(lines, [
+    'PC1>SW1 ICMP Echo Request', 'SW1>R1 ICMP Echo Request', 'R1>SW2 ICMP Echo Request', 'SW2>PC3 ICMP Echo Request',
+    'PC3>SW2 ICMP Echo Reply', 'SW2>R1 ICMP Echo Reply', 'R1>SW1 ICMP Echo Reply', 'SW1>PC1 ICMP Echo Reply',
+  ]);
+  const hops = icmpSends(events).map((e) => e.packet);
+  assert.equal(hops[0].eth.dst, '02:00:00:00:01:01', 'premier saut : la trame vise la MAC du routeur');
+  assert.equal(hops[2].eth.src, '02:00:00:00:02:01', 'après le routeur : la MAC source est celle de R1');
+  assert.equal(hops[2].eth.dst, '02:00:00:00:02:10');
+  for (const hop of hops.slice(0, 4)) {
+    assert.equal(hop.ip.src, '192.168.1.10');
+    assert.equal(hop.ip.dst, '192.168.2.10');
+  }
+  assert.equal(hops[0].flow, hops[3].flow, 'le même message est suivi de saut en saut');
+  assert.ok(noteKeys(events).includes('icmp.success'));
 });
 
-test('cible inexistante dans le réseau local : ARP sans réponse, requêtes perdues, délai écoulé', async () => {
-  const scenario = variant(await readScenario('ping'), (s) => { s.params = { source: 'pc1', targetIp: '192.168.1.77', count: 1, timeout: 5000 }; });
-  const run = await play(scenario);
-  assert.equal(ofType(run, 'echo-request').length, 0, 'aucune requête d\'écho ne part sans adresse MAC');
-  assert.equal(run.drops.length, 1);
-  assert.match(run.drops[0].reason, /ARP sans réponse/);
-  assert.equal(run.state.time, 5000);
+test('ICMP : plusieurs pings se suivent, un par un', { skip }, async () => {
+  const { sim, events } = await play('ping', (scenario) => ({
+    ...scenario, steps: [{ action: 'ping', from: 'pc1', to: 'pc2', count: 3 }],
+  }));
+  const seqs = icmpSends(events).filter((e) => e.from === 'pc1').map((e) => e.packet.icmp.seq);
+  assert.deepEqual(seqs, [1, 2, 3]);
+  assert.equal(sim.device('pc1').ping.received, 3);
 });
 
-test('hôte sans passerelle vers un autre réseau : perte immédiate « aucune route »', async () => {
-  const scenario = variant(await readScenario('ping'), (s) => {
-    delete s.devices.find((d) => d.id === 'pc1').gateway;
-    s.params.count = 1;
-  });
-  const run = await play(scenario);
-  assert.equal(run.drops.length, 1);
-  assert.equal(run.drops[0].source, 'pc1');
-  assert.equal(run.drops[0].reason, 'aucune route vers 192.168.2.20');
-  assert.equal(run.events.filter((e) => e.type === 'send').length, 0);
-  assert.ok(run.steps.includes('icmp-summary'), 'le bilan est quand même donné');
+test('ICMP : cible donnée par identifiant ou par adresse', { skip }, async () => {
+  const { sim } = await loadSim('ping');
+  assert.equal(targetIp(sim.network, 'pc3'), '192.168.2.10');
+  assert.equal(targetIp(sim.network, '10.9.9.9'), '10.9.9.9');
+  assert.equal(icmp.start(sim.network, { action: 'ping', from: 'sw1', to: 'pc2' }), false, 'un switch ne peut pas lancer de ping');
 });
 
-test('describe : type ICMP, séquence et paquet d\'origine', () => {
-  const echo = icmp.describe({ id: 'p1', protocol: 'icmp', type: 'echo-request', eth: null, ip: { src: '1.1.1.1', dst: '2.2.2.2', ttl: 64 }, data: { identifier: 1, sequence: 2 } });
-  assert.equal(echo.find((f) => f.layer === 'ICMP' && f.field === 'Type').value, 'requête d\'écho (type 8)');
-  assert.equal(echo.find((f) => f.field === 'Séquence').value, '2');
-  const error = icmp.describe({ id: 'p2', protocol: 'icmp', type: 'time-exceeded', eth: null, ip: { src: '1.1.1.1', dst: '2.2.2.2', ttl: 64 }, data: { original: { protocol: 'icmp', src: '2.2.2.2', dst: '3.3.3.3' } } });
-  assert.equal(error.find((f) => f.field === 'Paquet d\'origine').value, 'ICMP 2.2.2.2 → 3.3.3.3');
+test('ICMP : destination sans route, le routeur renvoie « Destination Unreachable »', { skip }, async () => {
+  const { sim, events } = await play('ping', (scenario) => ({
+    ...scenario, steps: [{ action: 'ping', from: 'pc1', to: '10.50.0.1' }],
+  }));
+  const lines = sends(events, sim);
+  assert.ok(lines.includes('R1>SW1 ICMP Destination Unreachable (network)'));
+  const keys = noteKeys(events);
+  assert.ok(keys.includes('router.noRoute'));
+  assert.ok(keys.includes('icmp.errorReceived'));
+  assert.ok(events.some((e) => e.topic === Topics.PACKET_DROP && e.device === 'r1'));
+});
+
+test('ICMP : pas d\'erreur ICMP en réponse à une erreur ICMP ; inspecteur', () => {
+  const errorPacket = { label: 'x', ip: { src: '1.1.1.1' }, icmp: { type: 3, code: 0, name: 'Destination Unreachable' } };
+  assert.equal(icmp.error({ sendIp: () => true, name: 'R' }, errorPacket, 'net'), false);
+  const rows = icmp.describe({ icmp: { type: 8, code: 0, name: 'Echo Request', id: 1, seq: 4 } });
+  assert.equal(rows[0].value, '8 — Echo Request');
+  assert.equal(rows[3].value, 4);
 });

@@ -1,37 +1,34 @@
 # UDP — User Datagram Protocol
 
-| Prévu (planning) | Réalisé | Couche | Fichiers |
-| --- | --- | --- | --- |
-| Aziz, S4 | Refonte, phase 4b | Couche 4 (transport) | `src/sim/protocols/udp.mjs`, `src/sim/stack.mjs` (`sendUdp`, ports), `scenarios/udp.json`, `tests/udp.test.mjs` |
+**Rôle.** Transport « sans connexion » : l'émetteur envoie son datagramme sans rien établir avant et sans attendre
+d'accusé de réception. Le numéro de port désigne l'application destinataire.
 
-> Statut : **implémenté et testé.** `sendUdp` sert aussi à DNS et DHCP.
+| | |
+| --- | --- |
+| Code | `src/sim/protocols/udp.mjs` |
+| Tests | `tests/udp.test.mjs` |
+| Scénario | `scenarios/udp.json` |
+| Couche | transport — dépend d'ARP et d'ICMP |
+| Action de scénario | `{ "action": "udp", "from": "pc1", "to": "srv1", "port": 5005, "data": "temperature=21" }` |
 
-## Rôle
+## Déroulement du scénario
 
-UDP envoie des datagrammes sans connexion, sans accusé de réception et sans retransmission. C'est simple et rapide ; l'application gère elle-même les pertes. DNS et DHCP l'utilisent.
+1. **Port ouvert (5005).** PC1 envoie un datagramme depuis un port éphémère (49152). Le serveur le remet à
+   l'application (`udp.delivered`) et **ne renvoie rien** : PC1 ne saura jamais s'il est arrivé.
+2. **Port fermé (9999).** Aucune application n'écoute : le serveur détruit le datagramme (`udp.portClosed`) et
+   prévient PC1 par un message ICMP « Port Unreachable ». C'est le seul retour possible en UDP, et il vient d'ICMP.
 
-## Messages simulés
+Un serveur déclare ses ports ouverts dans le scénario : `"services": { "udp": { "listen": [5005] } }`.
 
-| Message | Sens | Contenu essentiel |
-| --- | --- | --- |
-| Datagramme | Client → serveur | Port source éphémère (49152 et plus) → port du service |
-| ICMP Port unreachable | Serveur → client | Seule « réponse » possible quand le port est fermé |
+## Ce que montre l'inspecteur
 
-## Scénario pédagogique
-
-`udp.json` : un PC envoie des journaux (syslog, port 514) à un serveur, puis un datagramme vers un port fermé (5000). Séquence relevée (12 envois, 5,6 s) : ARP ; deux datagrammes livrés **sans aucune réponse** ; un datagramme vers le port 5000 rejeté par le serveur, qui renvoie « port inaccessible ». À comparer avec TCP (poignée de main, acquittements, RST).
-
-## Champs affichés par l'inspecteur
-
-Ethernet, IP, protocole de transport, ports source et destination, longueur, contenu simplifié.
+Port source, port destination, longueur. À comparer avec TCP : pas de numéro de séquence, pas d'indicateur, pas d'accusé.
 
 ## Simplifications pédagogiques
 
-- Pas de somme de contrôle.
-- Pas de perte aléatoire : le scénario montre le port fermé, pas un datagramme perdu en route.
+- pas de somme de contrôle ;
+- les ports éphémères sont attribués dans l'ordre à partir de 49152 (un vrai système les choisit de façon moins prévisible).
 
-## Implémentation
+## Utilisé par
 
-- `stack.mjs` : ports ouverts déclarés par le scénario (`services`) ; `sendUdp` ouvre le port source éphémère puis passe par `sendIp` ; un hôte qui reçoit un datagramme pour un port fermé le jette et renvoie ICMP « port inaccessible » (sauf pour une diffusion).
-- `protocols/udp.mjs` : envoie les datagrammes programmés et explique leur livraison (`udp-send`, `udp-delivered`, `udp-send-closed`, `udp-icmp-received`, `udp-summary`).
-- Tests (`tests/udp.test.mjs`) : scénario complet (livrés sans réponse, port fermé → ICMP) ; sans service déclaré, même le port 514 est fermé ; champs de l'inspecteur.
+DNS (port 53) et DHCP (ports 67 et 68) : `udp.send()` (émettre un datagramme) et `udp.bind()` (écouter sur un port) sont les deux fonctions offertes aux protocoles d'application.

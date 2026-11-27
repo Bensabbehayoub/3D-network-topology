@@ -1,100 +1,114 @@
-// Tests de la construction de topologie (src/sim/builder.mjs) : opérations pures et scénarios valides.
+// Éditeur de topologie : opérations pures sur un brouillon (demande du superviseur).
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-
-import {
-  addDevice, BuilderError, connect, disconnect, freePorts, fromScenario, moveDevice, newTopology, palette, removeDevice, renameDevice,
-} from '../src/sim/builder.mjs';
+import * as B from '../src/sim/builder.mjs';
+import { diagnose } from '../src/sim/diagnostic.mjs';
 import { validateScenario } from '../src/sim/scenario.mjs';
-import { readScenario } from './netRun.mjs';
+import { createSimulation, Topics } from '../simulation.mjs';
+import { readScenario } from './helpers.mjs';
 
-/** Petit réseau : 2 PC, un switch. */
-function smallNetwork() {
-  let s = newTopology();
-  ({ scenario: s } = addDevice(s, { model: 'pc-1g', position: [-3, 0, 0] }));
-  ({ scenario: s } = addDevice(s, { model: 'pc-1g', position: [3, 0, 0] }));
-  ({ scenario: s } = addDevice(s, { model: 'sw-24g' }));
-  return s;
+/** PC1, PC2 — SW1 — R1 — R2 — SW2 — SRV1, sans aucune adresse. */
+function twoLans() {
+  let d = B.emptyDraft();
+  const add = (type, options) => { const r = B.addDevice(d, type, options); d = r.draft; return r.id; };
+  const ids = { pc1: add('host'), pc2: add('host'), sw1: add('switch'), r1: add('router'), r2: add('router'), sw2: add('switch'), srv: add('server') };
+  for (const [a, b] of [['pc1', 'sw1'], ['pc2', 'sw1'], ['sw1', 'r1'], ['r1', 'r2'], ['r2', 'sw2'], ['srv', 'sw2']]) d = B.addLink(d, ids[a], ids[b]).draft;
+  return { d, ids };
 }
 
-test('topologie vide : valide, protocole « aucun », chargeable', () => {
-  const s = newTopology();
-  assert.deepEqual(validateScenario(s).errors, []);
-  assert.equal(s.protocol, 'aucun');
-  assert.deepEqual(s.devices, []);
-});
-
-test('ajout : identifiants et noms numérotés, interfaces du modèle, MAC uniques, position', () => {
-  const s = smallNetwork();
-  assert.deepEqual(s.devices.map((d) => `${d.id} ${d.label} ${d.type} ${d.interfaces.length}`), ['pc1 PC 1 host 1', 'pc2 PC 2 host 1', 'sw1 Switch 1 switch 28']);
-  assert.deepEqual(s.devices[0].position, [-3, 0, 0]);
-  assert.equal(s.devices[2].interfaces[0].name, 'p1');
-  assert.equal(s.devices[2].interfaces[0].mac, undefined, 'pas de MAC sur un port de switch');
-  const macs = s.devices.flatMap((d) => d.interfaces.map((i) => i.mac).filter(Boolean));
-  assert.equal(new Set(macs).size, macs.length);
-  const { scenario: withRouter, id } = addDevice(s, { model: 'rt-4g' });
+test('éditeur : ajouter des équipements (identifiants, MAC, ports, places libres)', () => {
+  const empty = B.emptyDraft();
+  assert.deepEqual(validateScenario(empty).errors, [], 'un brouillon vide est un scénario valide');
+  const { draft, id } = B.addDevice(empty, 'router', { model: 'rt-4g' });
   assert.equal(id, 'r1');
-  assert.deepEqual(withRouter.devices.at(-1).interfaces.map((i) => i.name), ['g0', 'g1', 'g2', 'g3']);
-  assert.deepEqual(validateScenario(withRouter).errors, []);
-  assert.equal(s.devices.length, 3, 'opérations pures : le scénario de départ ne change pas');
-  assert.throws(() => addDevice(s, { model: 'inconnu' }), BuilderError);
+  assert.equal(empty.devices.length, 0, 'l\'original n\'est pas modifié');
+  const router = draft.devices[0];
+  assert.deepEqual(router.interfaces.map((i) => i.name), ['g0/0', 'g0/1', 'g0/2', 'g0/3']);
+  assert.equal(new Set(router.interfaces.map((i) => i.mac)).size, 4);
+  const next = B.addDevice(draft, 'host').draft;
+  const [a, b] = next.devices.map((def) => def.position);
+  assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) >= 3.5, 'deux équipements ne se superposent pas');
+  assert.throws(() => B.addDevice(draft, 'host', { model: 'sw-8g' }), B.BuildError);
 });
 
-test('numérotation : un numéro libéré est réutilisé, pas de doublon après renommage', () => {
-  let s = smallNetwork();
-  s = removeDevice(s, 'pc1');
-  const { id, scenario } = addDevice(s, { model: 'pc-1g' });
-  assert.equal(id, 'pc1');
-  assert.equal(scenario.devices.at(-1).label, 'PC 1');
-  const renamed = renameDevice(scenario, 'pc2', 'PC 3');
-  assert.equal(addDevice(renamed, { model: 'pc-1g' }).scenario.devices.at(-1).label, 'PC 4', '« PC 3 » est déjà pris');
+test('éditeur : câbles sur le premier port libre, refus clairs', () => {
+  const { d, ids } = twoLans();
+  assert.deepEqual(d.links.map((l) => l.b), ['sw1:p1', 'sw1:p2', 'r1:g0/0', 'r2:g0/0', 'sw2:p1', 'sw2:p2']);
+  assert.deepEqual(B.freePorts(d, ids.r1), []);
+  let error = null;
+  try { B.addLink(d, ids.r1, ids.sw2); } catch (e) { error = e; }
+  assert.ok(error instanceof B.BuildError);
+  assert.match(error.text.en, /R1 has no free port/);
+  assert.throws(() => B.addLink(d, ids.pc1, ids.srv), /switch/);
+  assert.throws(() => B.addLink(d, ids.pc1, ids.pc1), B.BuildError);
+  assert.deepEqual(validateScenario(d).errors, []);
 });
 
-test('déplacer, renommer : contrôles et messages en français', () => {
-  const s = smallNetwork();
-  assert.deepEqual(moveDevice(s, 'pc1', [1, 0, 2]).devices[0].position, [1, 0, 2]);
-  assert.throws(() => moveDevice(s, 'pc1', [1, 0]), /Position invalide/);
-  assert.equal(renameDevice(s, 'pc1', '  Poste accueil ').devices[0].label, 'Poste accueil');
-  assert.throws(() => renameDevice(s, 'pc1', '   '), /ne peut pas être vide/);
-  assert.throws(() => renameDevice(s, 'pc1', 'x'.repeat(31)), /30 caractères/);
-  assert.throws(() => renameDevice(s, 'pc1', 'PC 2'), /s'appelle déjà « PC 2 »/);
-  assert.throws(() => renameDevice(s, 'zz', 'A'), /introuvable/);
+test('éditeur : adressage automatique → réseau sain qui fonctionne vraiment', async () => {
+  const { d, ids } = twoLans();
+  const { draft, changes } = B.autoAddress(d);
+  assert.ok(changes >= 10);
+  const ip = (id, i = 0) => draft.devices.find((x) => x.id === id).interfaces[i].ip;
+  assert.equal(ip(ids.r1), '192.168.1.1');
+  assert.equal(ip(ids.pc1), '192.168.1.10');
+  assert.equal(ip(ids.r1, 1), '10.0.0.1'); // lien de transit /30
+  assert.equal(ip(ids.r2), '10.0.0.2');
+  assert.equal(draft.devices.find((x) => x.id === ids.pc1).gateway, '192.168.1.1');
+  assert.equal(diagnose(draft).healthy, true);
+  // Une seconde fois : rien à ajouter.
+  assert.equal(B.autoAddress(draft).changes, 0);
+  // Et le ping traverse vraiment les deux routeurs.
+  const sim = createSimulation();
+  const replies = [];
+  sim.on(Topics.PACKET_RECEIVE, (e) => { if (e.accepted && e.device === ids.pc1 && /Echo Reply/.test(e.packet.label)) replies.push(e); });
+  await sim.loadScenario(B.addStep(draft, { action: 'ping', from: ids.pc1, to: ids.srv }));
+  sim.engine.runToEnd();
+  assert.equal(replies.length, 1);
 });
 
-test('câbles : relier deux ports libres, refus clairs, ports libres, suppression', () => {
-  let s = smallNetwork();
-  ({ scenario: s } = connect(s, { a: 'pc1:eth0', b: 'sw1:p1' }));
-  const result = connect(s, { a: 'pc2:eth0', b: 'sw1:p2', cable: 'cuivre-cat5' });
-  s = result.scenario;
-  assert.equal(result.id, 'l2');
-  assert.deepEqual(s.links, [{ id: 'l1', a: 'pc1:eth0', b: 'sw1:p1', cable: 'cuivre-cat6' }, { id: 'l2', a: 'pc2:eth0', b: 'sw1:p2', cable: 'cuivre-cat5' }]);
-  assert.deepEqual(validateScenario(s).errors, []);
-  assert.deepEqual(freePorts(s, 'pc1'), []);
-  assert.equal(freePorts(s, 'sw1').length, 26);
-  assert.throws(() => connect(s, { a: 'pc1:eth0', b: 'sw1:p3' }), /port eth0 de PC 1 est déjà relié/);
-  assert.throws(() => connect(s, { a: 'sw1:p3', b: 'sw1:p4' }), /deux équipements différents/);
-  assert.throws(() => connect(s, { a: 'sw1:p3', b: '' }), /Choisissez un port/);
-  assert.throws(() => connect(s, { a: 'sw1:p99', b: 'pc1:eth0' }), /pas de port « p99 »/);
-  assert.throws(() => connect(s, { a: 'sw1:p3', b: 'pc2:eth9', cable: 'x' }), /pas de port/);
-  s = disconnect(s, 'l1');
-  assert.deepEqual(freePorts(s, 'pc1'), ['eth0']);
-  assert.throws(() => disconnect(s, 'l9'), /introuvable/);
-  assert.equal(removeDevice(s, 'sw1').links.length, 0, 'retirer un équipement retire ses câbles');
+test('éditeur : suggestions d\'adresse, de passerelle et rôles des serveurs', () => {
+  const { d, ids } = twoLans();
+  let draft = B.setAddress(d, ids.r1, 'g0/0', '172.16.5.1', 24);
+  assert.deepEqual(B.suggestAddress(draft, ids.pc1, 'eth0'), { ip: '172.16.5.10', prefix: 24 });
+  draft = B.setAddress(draft, ids.pc1, 'eth0', '172.16.5.10', 24);
+  assert.equal(B.suggestGateway(draft, ids.pc1), '172.16.5.1');
+  assert.deepEqual(B.suggestAddress(draft, ids.srv, 'eth0'), { ip: '192.168.1.10', prefix: 24 }, 'réseau sans adresse : un réseau neuf');
+  assert.throws(() => B.setAddress(draft, ids.pc2, 'eth0', '172.16.5.255', 24), /diffusion|broadcast/);
+  assert.throws(() => B.setService(draft, ids.srv, 'dns', true), B.BuildError, 'un serveur sans adresse ne peut pas rendre de service');
+  draft = B.autoAddress(draft).draft;
+  draft = B.setService(draft, ids.srv, 'dns', true);
+  draft = B.setService(draft, ids.srv, 'dhcp', true);
+  const srv = draft.devices.find((x) => x.id === ids.srv);
+  assert.equal(srv.services.dns.records['pc1.lan'], '172.16.5.10');
+  assert.equal(srv.services.dhcp.gateway, srv.gateway);
+  assert.equal(B.setService(draft, ids.srv, 'dns', false).devices.find((x) => x.id === ids.srv).services.dns, undefined);
 });
 
-test('repartir d\'un scénario fourni : même réseau, protocole remis à « aucun »', async () => {
-  const scenario = await readScenario('ping');
-  const copy = fromScenario(scenario);
-  assert.equal(copy.title, 'Ping : joindre un PC d\'un autre réseau (copie)');
-  assert.equal(copy.protocol, 'aucun');
-  assert.deepEqual(copy.params, {});
-  assert.equal(copy.devices.length, scenario.devices.length);
-  assert.deepEqual(validateScenario(copy).errors, []);
-});
+test('éditeur : modèle, suppression, routes, import/export, historique', () => {
+  const { d, ids } = twoLans();
+  // Un switch 8 ports ne peut pas devenir un modèle sans port p2 si un câble y est branché : ici tous ont p1..p8.
+  const bigger = B.updateDevice(d, ids.r1, { model: 'rt-4g' });
+  assert.equal(bigger.devices.find((x) => x.id === ids.r1).interfaces.length, 4);
+  assert.throws(() => B.updateDevice(bigger, ids.r1, { model: 'sw-8g' }), B.BuildError);
+  const removed = B.removeDevice(B.addStep(d, { action: 'ping', from: ids.pc1, to: ids.pc2 }), ids.pc2);
+  assert.equal(removed.links.some((l) => l.a.startsWith(ids.pc2)), false);
+  assert.equal(removed.steps.length, 0, 'l\'étape qui citait PC2 disparaît');
+  const routed = B.setRoutes(d, ids.r1, [{ network: '192.168.7.99', prefix: 24, via: '10.0.0.2' }]);
+  assert.deepEqual(routed.devices.find((x) => x.id === ids.r1).routes, [{ network: '192.168.7.0', prefix: 24, via: '10.0.0.2' }]);
+  assert.deepEqual(B.importJson(B.exportJson(d)), d);
+  assert.throws(() => B.importJson('{ pas du json'), /JSON/);
+  assert.throws(() => B.importJson('{"format": 1}'), /invalide|Invalid/);
+  const scenario = B.draftFrom(readScenario('ping'));
+  assert.equal(scenario.id, 'ping-modifie');
+  assert.ok(scenario.protocols.includes('http'));
 
-test('palette : un groupe par type, avec ses modèles du catalogue', () => {
-  const groups = palette();
-  assert.deepEqual(groups.map((g) => g.label), ['PC', 'Serveur', 'Switch', 'Routeur']);
-  assert.ok(groups.every((g) => g.models.length > 0));
-  assert.ok(groups.find((g) => g.type === 'switch').models.some((m) => m.reference === 'ACC-24G'));
+  const history = new B.History(d);
+  const one = B.moveDevice(d, ids.pc1, [3.14, 9, -2.06]);
+  history.push(one);
+  assert.deepEqual(one.devices[0].position, [3.1, 0, -2.1]);
+  assert.equal(history.undo(), d);
+  assert.equal(history.canRedo, true);
+  assert.equal(history.redo(), one);
+  history.push(B.removeLink(one, 'l1'));
+  assert.equal(history.canRedo, false, 'une nouvelle modification efface ce qui pouvait être rétabli');
 });

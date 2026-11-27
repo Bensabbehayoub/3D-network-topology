@@ -1,124 +1,160 @@
-// Pôle sim : ping (ICMP). L'hôte source envoie `count` requêtes d'écho à la cible, une par
-// `interval` ms simulées. Les réponses viennent de la pile de la cible (stack.deliverLocal) ;
-// les routeurs traversés décrémentent le TTL et peuvent renvoyer « TTL expiré » ou
-// « destination inaccessible ». Ce fichier gère le côté client : envoi, attente, résultats.
+// ICMP — Internet Control Message Protocol : messages de contrôle d'IP.
+// La commande « ping » s'en sert pour vérifier qu'une machine est joignable :
+// Echo Request (type 8) à l'aller, Echo Reply (type 0) au retour.
 //
-// Paramètres (scenario.params) :
-//   source    id de l'hôte qui lance le ping (obligatoire)
-//   target    id de l'équipement visé, ou targetIp (adresse)
-//   count     nombre de requêtes (2 par défaut : la première déclenche ARP, la seconde non)
-//   interval  ms simulées entre deux requêtes (1000 par défaut)
-//   timeout   ms simulées d'attente d'une réponse (4000 par défaut)
-//   ttl       TTL des requêtes (64 par défaut ; une petite valeur montre « TTL expiré »)
-//
-// Résultats : ctx.memory(source).ping = { sent, replies: [{ sequence, rtt, ttl }], errors, lost }.
+// Simplifications pédagogiques : pas de somme de contrôle, pas de délai d'expiration du
+// ping ; trois messages d'erreur seulement (réseau injoignable, port fermé, TTL expiré).
 
-import { describeHeaders } from '../protocol.mjs';
-import { primaryIp } from '../net.mjs';
-import { DEFAULT_TTL, explainOnce, sendIp } from '../stack.mjs';
+import { note } from '../events.mjs';
 
-export const DEFAULTS = Object.freeze({ count: 2, interval: 1000, timeout: 4000 });
-
-const TYPES = {
-  'echo-request': 'requête d\'écho (type 8)',
-  'echo-reply': 'réponse d\'écho (type 0)',
-  'time-exceeded': 'TTL expiré (type 11)',
-  unreachable: 'destination inaccessible (type 3)',
+const ERRORS = {
+  net: { type: 3, code: 0, name: 'Destination Unreachable (network)', key: 'icmp.error.net' },
+  port: { type: 3, code: 3, name: 'Destination Unreachable (port)', key: 'icmp.error.port' },
+  ttl: { type: 11, code: 0, name: 'Time Exceeded', key: 'icmp.error.ttl' },
 };
 
-function settings(ctx) {
-  const { params } = ctx;
-  const number = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
-  return {
-    source: params.source,
-    targetIp: params.targetIp ?? primaryIp(ctx.device(params.target)),
-    count: Math.floor(number(params.count, DEFAULTS.count)),
-    interval: number(params.interval, DEFAULTS.interval),
-    timeout: number(params.timeout, DEFAULTS.timeout),
-    ttl: Math.floor(number(params.ttl, DEFAULT_TTL)),
-  };
+const texts = {
+  'icmp.echoRequest': {
+    fr: 'Ping n°{seq} : {name} envoie un ICMP Echo Request à {dst} — « es-tu là ? ».',
+    en: 'Ping #{seq}: {name} sends an ICMP Echo Request to {dst} — "are you there?".',
+  },
+  'icmp.echoReply': {
+    fr: '{name} répond par un ICMP Echo Reply à {dst}, avec le même identifiant et le même numéro de séquence ({seq}).',
+    en: '{name} answers with an ICMP Echo Reply to {dst}, carrying the same identifier and sequence number ({seq}).',
+  },
+  'icmp.requestReceived': {
+    fr: '{name} reçoit l\'Echo Request de {src} : la machine est bien joignable à l\'aller.',
+    en: '{name} receives the Echo Request from {src}: the outbound path works.',
+  },
+  'icmp.success': {
+    fr: 'Ping réussi : {name} reçoit la réponse de {src} (séquence {seq}, TTL {ttl}, aller-retour simulé {rtt} ms).',
+    en: 'Ping succeeded: {name} receives the reply from {src} (sequence {seq}, TTL {ttl}, simulated round trip {rtt} ms).',
+  },
+  'icmp.error.net': {
+    fr: '{name} prévient {dst} par ICMP « Destination Unreachable » : aucune route vers la destination.',
+    en: '{name} tells {dst} with ICMP "Destination Unreachable": no route to the destination.',
+  },
+  'icmp.error.port': {
+    fr: '{name} prévient {dst} par ICMP « Port Unreachable » : aucune application n\'écoute sur ce port.',
+    en: '{name} tells {dst} with ICMP "Port Unreachable": no application listens on that port.',
+  },
+  'icmp.error.ttl': {
+    fr: '{name} prévient {dst} par ICMP « Time Exceeded » : le TTL du paquet est arrivé à 0 en chemin.',
+    en: '{name} tells {dst} with ICMP "Time Exceeded": the packet\'s TTL reached 0 on the way.',
+  },
+  'icmp.errorReceived': {
+    fr: '{name} reçoit le message d\'erreur ICMP « {what} » envoyé par {src} : l\'envoi a échoué.',
+    en: '{name} receives the ICMP error "{what}" sent by {src}: the transmission failed.',
+  },
+};
+
+/** Adresse IP visée par une étape : `to` est une adresse ou l'identifiant d'un équipement. */
+export function targetIp(net, to) {
+  const device = net.device(to);
+  if (!device) return to;
+  const iface = device.interfaces.find((it) => it.ip);
+  return iface ? iface.ip : null;
 }
 
-function finishIfDone(ctx, state) {
-  if (state.answered + state.lost < state.count) return;
-  explainOnce(ctx, [state.replies.length === state.count ? 'icmp-summary' : 'icmp-summary-loss', 'icmp-summary']);
+function sendEcho(device, session) {
+  session.sent += 1;
+  const seq = session.sent;
+  session.pending.set(seq, device.net.now);
+  device.sendIp({
+    dst: session.dst,
+    proto: 'ICMP',
+    ttl: session.ttl,
+    protocol: 'icmp',
+    label: 'ICMP Echo Request',
+    icmp: { type: 8, code: 0, name: 'Echo Request', id: session.id, seq },
+    data: 'abcdefgh',
+    explain: note('icmp.echoRequest', { name: device.name, dst: session.dst, seq }),
+  });
+}
+
+function receive(device, net, packet) {
+  const { icmp, ip } = packet;
+  if (icmp.type === 8) {
+    device.sendIp({
+      dst: ip.src,
+      proto: 'ICMP',
+      protocol: 'icmp',
+      label: 'ICMP Echo Reply',
+      icmp: { type: 0, code: 0, name: 'Echo Reply', id: icmp.id, seq: icmp.seq },
+      data: packet.data,
+      explain: note('icmp.echoReply', { name: device.name, dst: ip.src, seq: icmp.seq }),
+    });
+    return { accepted: true, notes: [note('icmp.requestReceived', { name: device.name, src: ip.src })] };
+  }
+  if (icmp.type === 0) {
+    const session = device.ping;
+    const sentAt = session ? session.pending.get(icmp.seq) : undefined;
+    const rtt = sentAt === undefined ? '?' : Math.round(net.now - sentAt);
+    if (session) {
+      session.pending.delete(icmp.seq);
+      session.received += 1;
+      if (session.sent < session.count) sendEcho(device, session);
+    }
+    return { accepted: true, notes: [note('icmp.success', { name: device.name, src: ip.src, seq: icmp.seq, ttl: ip.ttl, rtt })] };
+  }
+  return { accepted: true, notes: [note('icmp.errorReceived', { name: device.name, src: ip.src, what: icmp.name })] };
 }
 
 export default {
-  name: 'icmp',
+  id: 'icmp',
+  name: 'ICMP',
+  layer: 'réseau',
+  requires: ['arp'],
+  actions: ['ping'],
+  texts,
 
-  start(ctx) {
-    const config = settings(ctx);
-    ctx.device(config.source);
-    const state = { ...config, sent: 0, answered: 0, lost: 0, replies: [], errors: [], pending: new Map() };
-    ctx.memory(config.source).ping = state;
-    explainOnce(ctx, ['icmp-start']);
-    for (let sequence = 1; sequence <= config.count; sequence += 1) {
-      ctx.schedule((sequence - 1) * config.interval, () => {
-        const step = explainOnce(ctx, [`icmp-request-${sequence}`, 'icmp-request']);
-        state.sent += 1;
-        const sent = sendIp(ctx, config.source, {
-          protocol: 'icmp',
-          type: 'echo-request',
-          ip: { dst: config.targetIp, ttl: config.ttl },
-          data: { identifier: 1, sequence },
-        }, { step });
-        const cancel = ctx.schedule(config.timeout, () => {
-          state.pending.delete(sequence);
-          state.lost += 1;
-          explainOnce(ctx, [`icmp-timeout-${sequence}`, 'icmp-timeout']);
-          finishIfDone(ctx, state);
-        });
-        state.pending.set(sequence, { time: ctx.now(), cancel });
-        if (!sent) { // pas de route : la requête est perdue tout de suite
-          cancel();
-          state.pending.delete(sequence);
-          state.lost += 1;
-          finishIfDone(ctx, state);
-        }
-      });
-    }
+  install(device, net) {
+    if (!device.sendIp) return;
+    device.ping = null;
+    device.on('ip:ICMP', (packet) => receive(device, net, packet));
   },
 
-  onReceive(device, packet, ctx) {
-    const state = ctx.memory(device.id).ping;
-    if (!state || packet.protocol !== 'icmp') return;
-    const sequence = packet.type === 'echo-reply' ? packet.data?.sequence : null;
-    if (sequence !== null) {
-      const pending = state.pending.get(sequence);
-      if (!pending) return; // réponse en retard ou en double
-      pending.cancel();
-      state.pending.delete(sequence);
-      state.answered += 1;
-      state.replies.push({ sequence, rtt: ctx.now() - pending.time, ttl: packet.ip.ttl });
-      explainOnce(ctx, [`icmp-reply-received-${sequence}`, 'icmp-reply-received']);
-      finishIfDone(ctx, state);
-      return;
-    }
-    if (packet.type === 'time-exceeded' || packet.type === 'unreachable') {
-      state.errors.push({ type: packet.type, from: packet.ip.src });
-      // L'erreur répond à la requête la plus ancienne encore en attente.
-      const [first] = state.pending.keys();
-      if (first !== undefined) {
-        state.pending.get(first).cancel();
-        state.pending.delete(first);
-        state.lost += 1;
-      }
-      explainOnce(ctx, [packet.type === 'time-exceeded' ? 'icmp-time-exceeded' : 'icmp-unreachable']);
-      finishIfDone(ctx, state);
-    }
+  /** Action de scénario : { action: 'ping', from, to, count?, ttl? }. */
+  start(net, step) {
+    const device = net.device(step.from);
+    const dst = targetIp(net, step.to);
+    if (!device || !device.sendIp || !dst) return false;
+    device.ping = { id: 1, dst, count: step.count || 1, ttl: step.ttl || 64, sent: 0, received: 0, pending: new Map() };
+    sendEcho(device, device.ping);
+    return true;
+  },
+
+  /**
+   * Envoie à la source de `original` un message d'erreur ICMP.
+   * Règle métier : on ne répond jamais par une erreur ICMP à une erreur ICMP.
+   * @param {'net'|'port'|'ttl'} kind
+   */
+  error(device, original, kind) {
+    const spec = ERRORS[kind];
+    if (!spec || !original.ip) return false;
+    if (original.icmp && original.icmp.type !== 8 && original.icmp.type !== 0) return false;
+    return device.sendIp({
+      dst: original.ip.src,
+      proto: 'ICMP',
+      protocol: 'icmp',
+      label: 'ICMP ' + spec.name,
+      icmp: { type: spec.type, code: spec.code, name: spec.name, about: original.label },
+      explain: note(spec.key, { name: device.name, dst: original.ip.src }),
+    });
   },
 
   describe(packet) {
-    const data = packet.data ?? {};
-    const fields = [...describeHeaders(packet), { layer: 'ICMP', field: 'Type', value: TYPES[packet.type] ?? packet.type }];
-    if (data.sequence !== undefined) {
-      fields.push({ layer: 'ICMP', field: 'Identifiant', value: String(data.identifier ?? '') });
-      fields.push({ layer: 'ICMP', field: 'Séquence', value: String(data.sequence) });
+    if (!packet.icmp) return [];
+    const { icmp } = packet;
+    const rows = [
+      { label: { fr: 'Type', en: 'Type' }, value: `${icmp.type} — ${icmp.name}` },
+      { label: { fr: 'Code', en: 'Code' }, value: icmp.code },
+    ];
+    if (icmp.seq !== undefined) {
+      rows.push({ label: { fr: 'Identifiant', en: 'Identifier' }, value: icmp.id });
+      rows.push({ label: { fr: 'N° de séquence', en: 'Sequence number' }, value: icmp.seq });
     }
-    if (data.original) {
-      fields.push({ layer: 'ICMP', field: 'Paquet d\'origine', value: `${data.original.protocol.toUpperCase()} ${data.original.src} → ${data.original.dst}` });
-    }
-    return fields;
+    if (icmp.about) rows.push({ label: { fr: 'Paquet concerné', en: 'About packet' }, value: icmp.about });
+    return rows;
   },
 };

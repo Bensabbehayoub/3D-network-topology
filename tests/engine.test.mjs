@@ -1,187 +1,145 @@
-// Tests du squelette du moteur : file ordonnée et horloge simulée.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { Engine } from '../src/sim/engine.mjs';
+import { SimState, StateMachine } from '../src/sim/state.mjs';
+import { Topics } from '../src/sim/events.mjs';
+import { loadSim, sends } from './helpers.mjs';
 
-import { createEngine, MAX_ACTIONS_PER_ADVANCE } from '../src/sim/engine.mjs';
-
-test('l\'horloge démarre à 0 et la file est vide', () => {
-  const engine = createEngine();
-  assert.equal(engine.now(), 0);
-  assert.equal(engine.hasPending(), false);
-  assert.equal(engine.nextTime(), null);
-  assert.equal(engine.stepNext(), false);
+test('moteur : les évènements sont traités par date, puis par ordre de programmation', () => {
+  const engine = new Engine();
+  const order = [];
+  engine.schedule(300, () => order.push('c'));
+  engine.schedule(100, () => order.push('a1'));
+  engine.schedule(100, () => order.push('a2'));
+  engine.schedule(200, () => { order.push('b'); engine.schedule(0, () => order.push('b+0')); });
+  engine.play();
+  engine.advance(250);
+  assert.deepEqual(order, ['a1', 'a2', 'b', 'b+0']);
+  assert.equal(engine.now, 250);
+  engine.advance(1000);
+  assert.deepEqual(order, ['a1', 'a2', 'b', 'b+0', 'c']);
+  assert.equal(engine.state, SimState.FINISHED);
+  assert.equal(engine.now, 300, 'l\'horloge s\'arrête au dernier évènement');
 });
 
-test('les actions sont jouées par instant croissant, puis dans l\'ordre de programmation', () => {
-  const engine = createEngine();
-  const log = [];
-  engine.schedule(300, () => log.push('c@300'));
-  engine.schedule(100, () => log.push('a@100'));
-  engine.schedule(100, () => log.push('b@100'));
-  engine.schedule(200, () => log.push('x@200'));
-
-  engine.advanceTo(1000);
-  assert.deepEqual(log, ['a@100', 'b@100', 'x@200', 'c@300']);
-  assert.equal(engine.now(), 1000);
-});
-
-test('advanceTo s\'arrête à l\'instant demandé et l\'horloge vaut cet instant', () => {
-  const engine = createEngine();
-  const log = [];
-  engine.schedule(100, () => log.push(100));
-  engine.schedule(500, () => log.push(500));
-
-  assert.equal(engine.advanceTo(250), 1);
-  assert.deepEqual(log, [100]);
-  assert.equal(engine.now(), 250);
-  assert.equal(engine.nextTime(), 500);
-});
-
-test('chaque action voit l\'horloge à son propre instant', () => {
-  const engine = createEngine();
-  const seen = [];
-  engine.schedule(40, () => seen.push(engine.now()));
-  engine.schedule(70, () => seen.push(engine.now()));
-  engine.advanceTo(100);
-  assert.deepEqual(seen, [40, 70]);
-});
-
-test('stepNext joue tout un instant, y compris ce qui y est programmé en cours de route', () => {
-  const engine = createEngine();
-  const log = [];
-  engine.schedule(100, () => {
-    log.push('a');
-    engine.schedule(engine.now(), () => log.push('a-bis'));
-    engine.schedule(engine.now() + 50, () => log.push('b'));
-  });
-
-  assert.equal(engine.stepNext(), true);
-  assert.deepEqual(log, ['a', 'a-bis']);
-  assert.equal(engine.now(), 100);
-
-  assert.equal(engine.stepNext(), true);
-  assert.deepEqual(log, ['a', 'a-bis', 'b']);
-  assert.equal(engine.now(), 150);
-  assert.equal(engine.stepNext(), false);
-});
-
-test('deux exécutions identiques donnent la même séquence (déterminisme)', () => {
-  const runOnce = () => {
-    const engine = createEngine();
+test('moteur : le résultat ne dépend pas du découpage en images', () => {
+  const run = (frames) => {
+    const engine = new Engine();
     const log = [];
-    for (const t of [30, 10, 20, 10, 30, 0]) engine.schedule(t, () => log.push(`${t}:${log.length}`));
-    while (engine.stepNext());
+    for (const delay of [50, 400, 400, 990]) engine.schedule(delay, () => log.push(engine.now));
+    engine.play();
+    for (const dt of frames) engine.tick(dt);
     return log;
   };
-  assert.deepEqual(runOnce(), runOnce());
+  assert.deepEqual(run([1000]), run(Array(100).fill(10)));
+  assert.deepEqual(run([1000]), run([333, 333, 334]));
 });
 
-test('on ne peut pas programmer dans le passé', () => {
-  const engine = createEngine();
-  engine.advanceTo(100);
-  assert.throws(() => engine.schedule(50, () => {}), RangeError);
-  assert.throws(() => engine.schedule(Number.NaN, () => {}), TypeError);
-  assert.throws(() => engine.schedule(200, 'pas une fonction'), TypeError);
+test('moteur : pause, vitesse et annulation', () => {
+  const engine = new Engine();
+  let fired = 0;
+  engine.schedule(1000, () => { fired += 1; });
+  const cancelled = engine.schedule(500, () => { fired += 10; });
+  assert.equal(engine.cancel(cancelled), true);
+  assert.equal(engine.cancel(cancelled), false);
+
+  engine.tick(5000);
+  assert.equal(engine.now, 0, 'rien n\'avance tant qu\'on n\'a pas lancé la lecture');
+  engine.play();
+  engine.setSpeed(2);
+  engine.tick(250); // 500 ms simulées
+  assert.equal(engine.now, 500);
+  engine.pause();
+  engine.tick(5000);
+  assert.equal(engine.now, 500, 'en pause, le temps simulé est figé');
+  assert.equal(fired, 0);
+  engine.play();
+  engine.tick(250);
+  assert.equal(fired, 1);
+  assert.equal(engine.setSpeed(0), false);
 });
 
-test('clear remet l\'horloge à 0 et vide la file', () => {
-  const engine = createEngine();
-  engine.schedule(100, () => {});
-  engine.schedule(200, () => {});
-  engine.advanceTo(150);
-  engine.clear();
-  assert.equal(engine.now(), 0);
+test('moteur : le pas à pas s\'arrête à chaque frontière puis termine', () => {
+  const engine = new Engine();
+  const log = [];
+  engine.schedule(100, () => log.push('départ 1'));
+  engine.schedule(1100, () => log.push('arrivée 1'), { boundary: true });
+  engine.schedule(1300, () => log.push('départ 2'));
+  engine.schedule(2300, () => log.push('arrivée 2'), { boundary: true });
+
+  engine.step({ instant: true });
+  assert.deepEqual(log, ['départ 1', 'arrivée 1']);
+  assert.equal(engine.state, SimState.PAUSED);
+  assert.equal(engine.now, 1100);
+
+  engine.step(); // version animée : il faut faire avancer l'horloge
+  assert.equal(engine.state, SimState.PLAYING);
+  engine.tick(600);
+  assert.equal(log.length, 3);
+  engine.tick(5000);
+  assert.equal(log.length, 4);
+  assert.equal(engine.now, 2300, 'le pas ne dépasse jamais la frontière');
+  assert.equal(engine.state, SimState.FINISHED, 'plus rien à jouer : terminé');
+  assert.equal(engine.step(), false);
+});
+
+test('moteur : onIdle peut programmer la suite, reset remet tout à zéro', () => {
+  const engine = new Engine();
+  let rounds = 0;
+  let resets = 0;
+  engine.onReset = () => { resets += 1; };
+  engine.onIdle = () => {
+    if (rounds >= 3) return false;
+    rounds += 1;
+    engine.schedule(100, () => {});
+    return true;
+  };
+  engine.runToEnd();
+  assert.equal(rounds, 3);
+  assert.equal(engine.now, 300);
+  assert.equal(engine.state, SimState.FINISHED);
+  assert.equal(engine.can('play'), false);
+  engine.reset();
+  assert.equal(resets, 1);
+  assert.equal(engine.now, 0);
+  assert.equal(engine.state, SimState.READY);
   assert.equal(engine.pending(), 0);
 });
 
-test('une boucle infinie au même instant est arrêtée par le garde-fou', () => {
-  const engine = createEngine();
-  const again = () => engine.schedule(engine.now(), again);
-  engine.schedule(0, again);
-  assert.throws(() => engine.stepNext(), new RegExp(String(MAX_ACTIONS_PER_ADVANCE)));
+test('états : transitions autorisées et interdites', () => {
+  const changes = [];
+  const machine = new StateMachine({ emit: (topic, payload) => changes.push(`${payload.previous}>${payload.state}`) });
+  assert.ok(machine.can('play') && machine.can('step') && !machine.can('pause'));
+  assert.throws(() => machine.to(SimState.PAUSED), /Transition interdite/);
+  machine.to(SimState.PLAYING);
+  machine.to(SimState.PAUSED);
+  machine.to(SimState.PLAYING);
+  machine.to(SimState.FINISHED);
+  assert.throws(() => machine.to(SimState.PLAYING), /Transition interdite/);
+  assert.ok(machine.can('reset') && !machine.can('play'));
+  machine.reset();
+  assert.deepEqual(changes, ['ready>playing', 'playing>paused', 'paused>playing', 'playing>finished', 'finished>ready']);
 });
 
-// --- S2 : tas binaire et annulation ---
+test('simulation : le paquet de test traverse la topologie de démonstration', async () => {
+  const { sim, events } = await loadSim('topologie-demo');
+  sim.execute('step', { instant: true });
+  assert.deepEqual(sends(events, sim), ['PC1>SW1 Test']);
+  assert.equal(sim.state, 'paused');
+  sim.execute('play');
+  sim.tick(60000);
+  assert.deepEqual(sends(events, sim), ['PC1>SW1 Test', 'SW1>R1 Test', 'R1>SW2 Test', 'SW2>SRV1 Test']);
+  assert.equal(sim.state, 'finished');
+  const send = events.find((event) => event.topic === Topics.PACKET_SEND);
+  // Durée = traversée du câble (1 000 ms) + temps d'émission de la trame à la vitesse du lien.
+  assert.equal(send.duration, 1000 + send.sending);
+  assert.ok(send.bytes >= 64 && send.sending >= 1);
+  assert.equal(send.linkId, 'l1');
+  assert.ok(sim.text(send.notes[0].key).fr.includes('Paquet de test'));
 
-/** Générateur pseudo-aléatoire reproductible (mulberry32). */
-function random(seed) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-test('ordre identique à un tri de référence sur 2 000 actions aléatoires', () => {
-  const rand = random(42);
-  const engine = createEngine();
-  const expected = [];
-  const played = [];
-  for (let i = 0; i < 2000; i++) {
-    const time = Math.floor(rand() * 500); // beaucoup d'instants égaux : teste le FIFO
-    expected.push({ time, i });
-    engine.schedule(time, () => played.push(i));
-  }
-  expected.sort((a, b) => a.time - b.time || a.i - b.i);
-  engine.advanceTo(1000);
-  assert.deepEqual(played, expected.map((e) => e.i));
-});
-
-test('cancel retire une action programmée, une seule fois', () => {
-  const engine = createEngine();
-  const log = [];
-  const a = engine.schedule(100, () => log.push('a'));
-  engine.schedule(200, () => log.push('b'));
-  assert.equal(engine.pending(), 2);
-  assert.equal(engine.cancel(a), true);
-  assert.equal(engine.cancel(a), false);
-  assert.equal(engine.pending(), 1);
-  assert.equal(engine.nextTime(), 200, 'nextTime ignore les actions annulées');
-  engine.advanceTo(1000);
-  assert.deepEqual(log, ['b']);
-});
-
-test('une action peut annuler une temporisation déjà programmée (cas TCP : ACK reçu avant le délai)', () => {
-  const engine = createEngine();
-  const log = [];
-  const timeout = engine.schedule(500, () => log.push('retransmission'));
-  engine.schedule(300, () => {
-    log.push('ACK reçu');
-    engine.cancel(timeout);
-  });
-  while (engine.stepNext());
-  assert.deepEqual(log, ['ACK reçu']);
-  assert.equal(engine.now(), 300, 'pas de saut vers l\'instant de l\'action annulée');
-});
-
-test('annuler une action déjà jouée ne fait rien', () => {
-  const engine = createEngine();
-  const id = engine.schedule(10, () => {});
-  engine.advanceTo(20);
-  assert.equal(engine.cancel(id), false);
-  assert.equal(engine.cancel(9999), false);
-});
-
-test('stepNext saute les instants dont toutes les actions sont annulées', () => {
-  const engine = createEngine();
-  const log = [];
-  engine.cancel(engine.schedule(100, () => log.push('annulée')));
-  engine.schedule(400, () => log.push('jouée'));
-  assert.equal(engine.stepNext(), true);
-  assert.deepEqual(log, ['jouée']);
-  assert.equal(engine.now(), 400);
-  assert.equal(engine.stepNext(), false);
-});
-
-test('50 000 actions sont jouées en moins d\'une demi-seconde', () => {
-  const engine = createEngine();
-  const rand = random(7);
-  let count = 0;
-  const start = performance.now();
-  for (let i = 0; i < 50_000; i++) engine.schedule(Math.floor(rand() * 1e6), () => count++);
-  engine.advanceTo(1e6);
-  const elapsed = performance.now() - start;
-  assert.equal(count, 50_000);
-  assert.ok(elapsed < 500, `trop lent : ${elapsed.toFixed(0)} ms`);
+  // La réinitialisation permet de rejouer exactement la même séquence.
+  events.length = 0;
+  sim.execute('reset');
+  sim.engine.runToEnd();
+  assert.equal(sends(events, sim).length, 4);
 });

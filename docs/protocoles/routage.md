@@ -1,44 +1,51 @@
-# Routage statique
+# Routage statique et TTL
 
-| Prévu (planning) | Réalisé | Couche | Fichiers |
-| --- | --- | --- | --- |
-| Khalil, S5 | Refonte, phase 4a | Couche 3 (réseau) | `src/sim/devices/router.mjs`, `src/sim/net.mjs` (tables, plus long préfixe), `src/sim/stack.mjs`, `scenarios/routage.json`, `scenarios/ttl.json`, `tests/routage.test.mjs`, `tests/router.test.mjs`, `tests/net.test.mjs` |
+**Rôle.** Un routeur relie plusieurs réseaux IP : il reçoit un paquet sur une interface, consulte sa table de routage
+et le renvoie par une autre.
 
-> Statut : **implémenté et testé.** Le routage est un comportement d'équipement : il sert dans tous les scénarios à plusieurs réseaux.
+| | |
+| --- | --- |
+| Code | `src/sim/devices/router.mjs` (et `IpNode` dans `src/sim/devices/host.mjs`) |
+| Tests | `tests/routage.test.mjs` |
+| Scénario | `scenarios/routage.json` |
 
-## Rôle
+## La topologie du scénario
 
-Un routeur relie plusieurs réseaux IP. Pour chaque paquet, il cherche dans sa table de routage la route la plus précise vers la destination, décrémente le TTL et transmet le paquet vers l'interface ou le routeur suivant. Les routes sont saisies à la main (statiques).
+```mermaid
+flowchart LR
+  PC1["PC1<br/>10.0.1.10/24"] --- R1["R1"] --- R2["R2"] --- PC2["PC2<br/>10.0.2.10/24"]
+```
 
-## Messages simulés
-
-| Message | Sens | Contenu essentiel |
+| Routeur | Réseaux connectés | Route statique |
 | --- | --- | --- |
-| Paquet IP transmis | Routeur → saut suivant | TTL − 1, nouvelle trame Ethernet (MAC réécrites) |
-| ARP vers le saut suivant | Routeur → voisin | Si la MAC du saut suivant est inconnue |
-| ICMP Time exceeded | Routeur → source | Si le TTL atteint 0 |
-| ICMP Destination unreachable | Routeur → source | Si aucune route ne correspond |
+| R1 | 10.0.1.0/24, 10.0.12.0/30 | 10.0.2.0/24 via 10.0.12.2 |
+| R2 | 10.0.12.0/30, 10.0.2.0/24 | 10.0.1.0/24 via 10.0.12.1 |
 
-## Scénario pédagogique
+D'origine, un routeur ne connaît que les réseaux auxquels il est branché. La route statique, écrite dans le scénario
+(`"routes": [{ "network", "prefix", "via" }]`), lui dit par quel voisin joindre un réseau distant. **Il en faut une dans
+chaque sens**, sinon la réponse ne revient pas.
 
-`routage.json` : PC 1 (réseau 1) → Routeur 1 → Routeur 2 → serveur (réseau 3), avec un réseau de transit entre les routeurs. Séquence relevée (20 envois, 8 s) : ARP de PC 1 vers sa passerelle ; echo request ; ARP de Routeur 1 vers Routeur 2 ; transmission ; ARP de Routeur 2 vers le serveur ; transmission (TTL 64 → 62) ; la réponse revient par la route retour de chaque routeur.
+## Ce que fait le routeur pour chaque paquet (`Router.forward()`)
 
-Variantes testées : sans la route retour sur le Routeur 2, la requête arrive mais la réponse est perdue ; sans route aller sur le Routeur 1, perte et « destination inaccessible ». Le scénario **Diagnostic** contient une route manquante que l'onglet Recommandations signale.
+1. **TTL.** Si le TTL vaut 1, le paquet est détruit et la source est prévenue par ICMP « Time Exceeded » (`router.ttlExpired`).
+2. **Recherche de route** : parmi les routes qui contiennent la destination, la plus précise gagne (préfixe le plus long) — `router.lookup`.
+   Aucune route : paquet détruit, ICMP « Destination Unreachable » (`router.noRoute`).
+3. **TTL − 1** (`router.ttl`).
+4. **Nouvelle trame** : les adresses MAC deviennent celles du lien de sortie (après ARP si besoin) ; les adresses IP
+   ne changent pas (`router.forward`).
 
-## Champs affichés par l'inspecteur
+## Les trois étapes du scénario
 
-Ethernet (MAC réécrites à chaque saut), IP source et destination, TTL ; le trajet du message (de quel équipement à quel équipement, sur quel câble).
+| Étape | Ce que l'on observe |
+| --- | --- |
+| 1. Ping à travers deux routeurs | TTL 64 → 63 → 62 à l'aller ; trois résolutions ARP successives, une par lien |
+| 2. Paquet parti avec TTL = 1 | R1 le détruit et renvoie « Time Exceeded » : c'est le principe de `traceroute` |
+| 3. Destination 172.16.0.1 | R1 n'a aucune route : « Destination Unreachable » |
+
+Sélectionner un routeur affiche sa **table de routage** (réseau, prochain saut, interface) et son cache ARP.
 
 ## Simplifications pédagogiques
 
-- Routes saisies dans le scénario (`routes` de chaque routeur, ou dans l'éditeur) ; pas de RIP ni d'OSPF (extension F09 non réalisée).
-- Plus long préfixe, sans métrique ni partage de charge ; route par défaut `0.0.0.0/0` possible.
-- Les routeurs ne transmettent jamais une diffusion `255.255.255.255` (pas de relais DHCP).
-
-## Implémentation
-
-- `net.mjs` : adresses, masques, `routingTable(device)` (réseaux directement connectés + routes statiques), `lookupRoute(device, ip)` (plus long préfixe).
-- `devices/router.mjs` : appelé avant le protocole ; répond à l'ARP et au ping pour ses adresses ; fait suivre les autres paquets (TTL − 1, ARP du saut suivant, nouvel en-tête Ethernet) ; perte et erreur ICMP à TTL 0 ou sans route.
-- Côté hôte, `stack.mjs` décide : même réseau (`route-direct`) ou passerelle (`route-gateway`), sinon `no-route`.
-- Le **diagnostic** suit le chemin de chaque paire d'hôtes (`traceRoute`) pour signaler une route manquante, un routeur suivant introuvable ou une boucle de routage.
-- Tests : `routage.test.mjs` (deux routeurs, routes dans les deux sens, TTL 64 → 62, routes manquantes, route par défaut), `router.test.mjs` (comportement du routeur isolé), `net.test.mjs` (calculs d'adresses et plus long préfixe).
+- pas de protocole de routage dynamique (RIP, OSPF, BGP : extension F09) ;
+- pas de fragmentation, pas de redirection ICMP ;
+- un hôte n'a qu'une route vers son réseau et une passerelle par défaut.

@@ -1,238 +1,75 @@
 {
-  "schema": 1,
+  "format": 1,
   "id": "routage",
-  "title": "Routage statique : traverser deux routeurs",
-  "protocol": "icmp",
-  "description": "Trois réseaux : le réseau de PC 1, une liaison point à point entre deux routeurs, le réseau du serveur. Chaque routeur ne connaît directement que ses deux réseaux ; une route statique lui indique où envoyer le troisième. Un ping de PC 1 vers le serveur montre la décision de chaque routeur et la baisse du TTL.",
-  "params": {
-    "source": "pc1",
-    "target": "srv1",
-    "count": 1,
-    "timeout": 12000
+  "title": { "fr": "Routage statique et TTL", "en": "Static routing and TTL" },
+  "summary": {
+    "fr": "Deux routeurs relient trois réseaux. Chaque routeur ne connaît d'origine que ses réseaux voisins : une route statique lui indique par où joindre le réseau distant. À chaque routeur traversé, le TTL du paquet diminue de 1.",
+    "en": "Two routers join three networks. Out of the box each router only knows its neighbouring networks: a static route tells it how to reach the distant one. At every router crossed, the packet's TTL drops by 1."
   },
+  "objectives": {
+    "fr": [
+      "Lire la table de routage de R1 et de R2 (sélectionnez un routeur).",
+      "Vérifier dans l'inspecteur que le TTL passe de 64 à 63 puis 62, alors que les adresses IP ne changent pas.",
+      "Comprendre le rôle du TTL avec un paquet parti avec TTL = 1.",
+      "Voir ce qui arrive quand aucune route ne correspond à la destination."
+    ],
+    "en": [
+      "Read the routing tables of R1 and R2 (select a router).",
+      "Check in the inspector that the TTL goes from 64 to 63 then 62, while the IP addresses stay the same.",
+      "Understand the purpose of the TTL with a packet sent with TTL = 1.",
+      "See what happens when no route matches the destination."
+    ]
+  },
+  "protocols": ["arp", "icmp"],
   "devices": [
-    {
-      "id": "pc1",
-      "type": "host",
-      "label": "PC 1",
-      "model": "pc-1g",
-      "position": [
-        -12,
-        0,
-        0
-      ],
+    { "id": "pc1", "type": "host", "name": "PC1", "position": [-9, 0, 0],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:0A:10", "ip": "10.0.1.10", "prefix": 24 }],
+      "gateway": "10.0.1.1" },
+    { "id": "r1", "type": "router", "name": "R1", "position": [-3, 0, 0],
       "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:01:10",
-          "ip": "192.168.1.10/24"
-        }
+        { "name": "g0/0", "mac": "02:00:00:00:0A:01", "ip": "10.0.1.1", "prefix": 24 },
+        { "name": "g0/1", "mac": "02:00:00:00:0C:01", "ip": "10.0.12.1", "prefix": 30 }
       ],
-      "gateway": "192.168.1.1"
-    },
-    {
-      "id": "sw1",
-      "type": "switch",
-      "label": "Switch 1",
-      "model": "sw-24g",
-      "position": [
-        -7.5,
-        0,
-        0
-      ],
+      "routes": [{ "network": "10.0.2.0", "prefix": 24, "via": "10.0.12.2" }] },
+    { "id": "r2", "type": "router", "name": "R2", "position": [3, 0, 0],
       "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        }
-      ]
-    },
-    {
-      "id": "r1",
-      "type": "router",
-      "label": "Routeur 1",
-      "model": "rt-4g",
-      "position": [
-        -3,
-        0,
-        0
+        { "name": "g0/0", "mac": "02:00:00:00:0C:02", "ip": "10.0.12.2", "prefix": 30 },
+        { "name": "g0/1", "mac": "02:00:00:00:0B:01", "ip": "10.0.2.1", "prefix": 24 }
       ],
-      "interfaces": [
-        {
-          "name": "g0",
-          "mac": "02:00:00:00:00:a0",
-          "ip": "192.168.1.1/24"
-        },
-        {
-          "name": "g1",
-          "mac": "02:00:00:00:00:a1",
-          "ip": "10.0.0.1/30"
-        }
-      ],
-      "routes": [
-        {
-          "network": "192.168.3.0/24",
-          "via": "10.0.0.2"
-        }
-      ]
-    },
-    {
-      "id": "r2",
-      "type": "router",
-      "label": "Routeur 2",
-      "model": "rt-4g",
-      "position": [
-        3,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "g0",
-          "mac": "02:00:00:00:00:b0",
-          "ip": "10.0.0.2/30"
-        },
-        {
-          "name": "g1",
-          "mac": "02:00:00:00:00:b1",
-          "ip": "192.168.3.1/24"
-        }
-      ],
-      "routes": [
-        {
-          "network": "192.168.1.0/24",
-          "via": "10.0.0.1"
-        }
-      ]
-    },
-    {
-      "id": "sw2",
-      "type": "switch",
-      "label": "Switch 2",
-      "model": "sw-24g",
-      "position": [
-        7.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        }
-      ]
-    },
-    {
-      "id": "srv1",
-      "type": "server",
-      "label": "Serveur",
-      "model": "srv-1g",
-      "position": [
-        12,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:03:10",
-          "ip": "192.168.3.10/24"
-        }
-      ],
-      "gateway": "192.168.3.1"
-    }
+      "routes": [{ "network": "10.0.1.0", "prefix": 24, "via": "10.0.12.1" }] },
+    { "id": "pc2", "type": "host", "name": "PC2", "position": [9, 0, 0],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:0B:10", "ip": "10.0.2.10", "prefix": 24 }],
+      "gateway": "10.0.2.1" }
   ],
   "links": [
-    {
-      "id": "l1",
-      "a": "pc1:eth0",
-      "b": "sw1:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l2",
-      "a": "sw1:p2",
-      "b": "r1:g0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l3",
-      "a": "r1:g1",
-      "b": "r2:g0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l4",
-      "a": "r2:g1",
-      "b": "sw2:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l5",
-      "a": "sw2:p2",
-      "b": "srv1:eth0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    }
+    { "id": "l1", "a": "pc1:eth0", "b": "r1:g0/0" },
+    { "id": "l2", "a": "r1:g0/1", "b": "r2:g0/0" },
+    { "id": "l3", "a": "r2:g0/1", "b": "pc2:eth0" }
   ],
   "steps": [
     {
-      "id": "icmp-start",
-      "title": "Ping vers le serveur",
-      "text": "PC 1 envoie une requête d'écho au serveur 192.168.3.10, situé deux routeurs plus loin."
+      "action": "ping", "from": "pc1", "to": "pc2",
+      "title": { "fr": "1. Ping à travers deux routeurs", "en": "1. Ping across two routers" },
+      "explanation": {
+        "fr": "R1 n'est pas branché sur le réseau 10.0.2.0/24 : sa route statique lui dit de passer par 10.0.12.2 (R2). Inspectez le paquet à chaque saut : le TTL diminue, les adresses MAC changent, les adresses IP restent.",
+        "en": "R1 is not attached to network 10.0.2.0/24: its static route tells it to go through 10.0.12.2 (R2). Inspect the packet at every hop: the TTL drops, the MAC addresses change, the IP addresses stay."
+      }
     },
     {
-      "id": "route-gateway",
-      "title": "Passerelle par défaut",
-      "text": "192.168.3.10 n'appartient pas au réseau 192.168.1.0/24 de PC 1 : le paquet est confié à la passerelle par défaut, 192.168.1.1 (Routeur 1)."
+      "action": "ping", "from": "pc1", "to": "pc2", "ttl": 1,
+      "title": { "fr": "2. Un paquet avec TTL = 1", "en": "2. A packet with TTL = 1" },
+      "explanation": {
+        "fr": "Le TTL empêche un paquet de tourner indéfiniment en cas de boucle. Parti avec TTL = 1, celui-ci est détruit dès le premier routeur, qui prévient PC1 par ICMP « Time Exceeded ». C'est le principe de la commande traceroute.",
+        "en": "The TTL stops a packet from circling forever if there is a loop. Sent with TTL = 1, this one is discarded by the very first router, which warns PC1 with ICMP \"Time Exceeded\". This is how the traceroute command works."
+      }
     },
     {
-      "id": "arp-request-pc1",
-      "title": "MAC de la passerelle",
-      "text": "PC 1 demande par ARP l'adresse MAC de 192.168.1.1, puis envoie le paquet au Routeur 1."
-    },
-    {
-      "id": "router-forward-r1",
-      "title": "Routeur 1 : route statique",
-      "text": "Table du Routeur 1 : 192.168.1.0/24 sur g0, 10.0.0.0/30 sur g1, et la route statique 192.168.3.0/24 via 10.0.0.2. C'est la seule route qui contient 192.168.3.10 : le paquet part par g1 vers 10.0.0.2 (Routeur 2). TTL 64 → 63."
-    },
-    {
-      "id": "arp-request-r1",
-      "title": "ARP sur la liaison entre routeurs",
-      "text": "Le Routeur 1 ne connaît pas encore la MAC de 10.0.0.2 : il la demande par ARP sur la liaison point à point (réseau 10.0.0.0/30, deux adresses utilisables)."
-    },
-    {
-      "id": "router-forward-r2",
-      "title": "Routeur 2 : réseau connecté",
-      "text": "Le réseau 192.168.3.0/24 est directement connecté à g1 du Routeur 2 : plus besoin de routeur suivant, le paquet est remis au serveur lui-même. TTL 63 → 62."
-    },
-    {
-      "id": "arp-request-r2",
-      "title": "ARP dans le réseau du serveur",
-      "text": "Le Routeur 2 cherche la MAC de 192.168.3.10 par ARP, puis lui transmet la requête d'écho."
-    },
-    {
-      "id": "icmp-reply-srv1",
-      "title": "Le serveur répond",
-      "text": "Le serveur renvoie une réponse d'écho vers 192.168.1.10 par sa passerelle 192.168.3.1. Pour le retour, le Routeur 2 utilise sa route statique 192.168.1.0/24 via 10.0.0.1 : sans elle, la réponse serait perdue."
-    },
-    {
-      "id": "icmp-reply-received-1",
-      "title": "Réponse reçue",
-      "text": "La réponse arrive avec un TTL de 62 : elle a traversé deux routeurs. Chaque routeur ne connaît que le saut suivant ; c'est l'enchaînement des tables qui forme le chemin."
-    },
-    {
-      "id": "icmp-summary",
-      "title": "Bilan",
-      "text": "1 requête, 1 réponse. Pour aller et revenir, il faut une route dans chaque sens : sur le Routeur 1 vers 192.168.3.0/24 et sur le Routeur 2 vers 192.168.1.0/24."
+      "action": "ping", "from": "pc1", "to": "172.16.0.1",
+      "title": { "fr": "3. Une destination sans route", "en": "3. A destination with no route" },
+      "explanation": {
+        "fr": "172.16.0.1 n'appartient à aucun réseau connu de R1 et R1 n'a pas de route par défaut : le paquet est détruit et PC1 reçoit « Destination Unreachable ».",
+        "en": "172.16.0.1 belongs to no network known to R1 and R1 has no default route: the packet is discarded and PC1 receives \"Destination Unreachable\"."
+      }
     }
   ]
 }

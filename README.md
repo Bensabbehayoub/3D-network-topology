@@ -1,187 +1,103 @@
 # 3D Network Topology
 
-[![CI](https://github.com/Bensabbehayoub/3D-network-topology/actions/workflows/ci.yml/badge.svg)](https://github.com/Bensabbehayoub/3D-network-topology/actions/workflows/ci.yml)
+Comprendre les protocoles réseau en regardant leurs messages circuler dans une topologie 3D interactive.
+Application pédagogique pour les étudiants du cycle ingénieur — projet WebXR & Spatial Computing, SUP'COM, département SIA.
 
-Application web pédagogique qui fait **voir** les protocoles réseau (ARP, ICMP, routage statique, UDP, DNS, DHCP, TCP, HTTP) circuler dans une **topologie 3D** interactive. Elle s'ouvre par une simple URL HTTPS, s'installe comme application (PWA), fonctionne **hors ligne**, s'explore à la souris, au doigt ou **en réalité virtuelle (WebXR)**, et permet de **construire son propre réseau** puis de le diagnostiquer et de le simuler.
+**▶ Ouvrir l'application : `https://<compte>.github.io/<depot>/`** *(remplacer par l'adresse GitHub Pages du dépôt)*
 
-Projet du cycle ingénieur, **SUP'COM, département SIA**. Superviseur : Dr. Eng. Mohamed Becha Kaaniche.
-Durée : 7 sprints d'une semaine, du 2 novembre au 20 décembre 2026.
+Rien à installer : un navigateur récent suffit, sur PC ou sur smartphone.
 
-- **Application en ligne** : https://bensabbehayoub.github.io/3D-network-topology/
-- **Manuel utilisateur** : [`docs/manuel.md`](docs/manuel.md)
-- **Documentation** : [`docs/README.md`](docs/README.md) · **Planning** : [`docs/planning.md`](docs/planning.md)
+## Ce que fait l'application
 
-![Exploration : un ping entre deux réseaux, avec l'explication de l'étape et le journal des messages](docs/captures/explorer-ping.jpg)
+- **Rendu 100 % WebGPU, VR comprise** (Three.js `WebGPURenderer`, sans secours WebGL) : un navigateur récent avec WebGPU est nécessaire (Chrome, Edge, Safari 26+, Firefox 141+ sous Windows).
+- **Topologie 3D** de PC, serveurs, switches et routeurs, à explorer à la souris ou au doigt.
+- **Scénarios animés** : ARP, ICMP (ping), DHCP, UDP, DNS, TCP, HTTP, IPv6, routage statique, traceroute, débit, diagnostic.
+- **Explication de chaque message**, en français ou en anglais.
+- **Commandes** : lecture, pause, pas à pas, vitesse, réinitialisation.
+- **Inspecteur de paquet** : adresses MAC et IP, TTL, ports, indicateurs TCP, contenu.
+- **Ping à la demande** entre deux hôtes choisis dans la scène.
+- **PWA** : installation facultative, fonctionnement hors ligne après une première visite.
+- **Mode VR** par WebXR, utilisable sans casque avec l'extension Immersive Web Emulator, avec panneaux 3D de commandes, d'explications, de fiche technique et de diagnostic.
+- **Débit** : vitesse négociée de chaque lien, temps d'émission des trames, files d'attente, pertes, transferts TCP à fenêtre glissante avec retransmissions ; câbles colorés selon leur charge ; fiche technique des équipements.
+- **Diagnostic** : adresses, passerelles, routes, câblage et performances vérifiés, avec la cause, le conseil et une correction en un clic.
+- **Éditeur** : construire sa propre topologie (ajout, glisser-déposer, câblage, réglages, adressage automatique), l'enregistrer, l'exporter en JSON, annuler / rétablir.
+- **Laboratoire** (vue d'ouverture) et **mode classique** (vue d'ensemble agrandie de la topologie : qui est relié à qui), à un bouton ou à la touche L l'un de l'autre.
+- **Construire la salle à la main** : Steve a des mains ; il pose les meubles (baies 12U et 6U, postes de travail, tables), installe chaque équipement sur le bon meuble (emplacement U d'une baie, bureau, table), branche les câbles prise par prise, débranche, déplace — à l'écran comme en VR, chaque geste annulable.
+- **Dans le laboratoire** : se déplacer dans une salle à la première personne (ou en VR à l'échelle réelle), viser un équipement et ouvrir sa **console** ; chaque modèle a sa fiche et son style de commandes (IOS, VRP, invite de commandes) ; VLAN, sécurité de port, ACL, NAT et pare-feu à états ; clavier 3D et téléportation en VR ; six **missions** guidées vérifiées automatiquement.
 
----
+| Débit et fiche technique | Diagnostic | Éditeur |
+| --- | --- | --- |
+| ![Débit](docs/captures/debit-charge.jpg) | ![Diagnostic](docs/captures/diagnostic.jpg) | ![Éditeur](docs/captures/editeur.jpg) |
 
-## Sommaire
+## Lancer en local
 
-1. [Problématique et objectifs](#1-problématique-et-objectifs)
-2. [Fonctionnalités](#2-fonctionnalités)
-3. [Lancer le projet](#3-lancer-le-projet)
-4. [Tester la VR sans casque](#4-tester-la-vr-sans-casque)
-5. [Architecture technique](#5-architecture-technique)
-6. [Tests et intégration continue](#6-tests-et-intégration-continue)
-7. [Équipe et organisation](#7-équipe-et-organisation)
-
----
-
-## 1. Problématique et objectifs
-
-Les schémas statiques expliquent mal les échanges entre protocoles, le trajet des paquets et le rôle de chaque équipement. Installer un logiciel spécialisé freine aussi la découverte.
-
-> Comment aider les étudiants ingénieurs à comprendre les protocoles réseau en visualisant leurs échanges dans une topologie 3D interactive, accessible depuis un navigateur, sans installation ni matériel XR dédié ?
-
-| Réf. | Fonctionnalité | Priorité | État |
-| --- | --- | --- | --- |
-| F01 | Charger une topologie (JSON) et l'explorer en 3D, souris ou tactile | Essentiel | ✅ 11 scénarios, éditeur, import JSON |
-| F02 | Animer les messages, avec une explication à chaque étape | Essentiel | ✅ |
-| F03 | ARP, ICMP (ping), DNS, DHCP, TCP, UDP | Prioritaire | ✅ |
-| F04 | HTTP et routage statique | Progressif | ✅ |
-| F05 | Inspecter un paquet (MAC, IP, ports, TTL, indicateurs) | Essentiel | ✅ toutes les couches |
-| F06 | Lecture, pause, pas à pas, vitesse, réinitialisation | Essentiel | ✅ en 2D et en VR |
-| F07 | Accès par URL HTTPS, installation PWA facultative, hors ligne | Essentiel | ✅ |
-| F08 | Mode classique PC/mobile et mode VR WebXR (émulable) | Essentiel | ✅ rendu 100 % WebGPU |
-| F09 | Extensions : IPv6, TLS, OSPF… | Extension | Non réalisé (TLS montré par la CI, [`docs/ci-cd.md`](docs/ci-cd.md)) |
-| F10 | Pose de la topologie en AR (hit testing) | Option | Non réalisé |
-
-S'y ajoutent, demandés par le superviseur pendant la refonte : caractéristiques des équipements et mesure du débit, diagnostic et recommandations, éditeur de topologie, vérification HTTPS et TLS du site publié.
-
-## 2. Fonctionnalités
-
-### Explorer et simuler
-
-- **11 scénarios** choisis dans l'en-tête : ARP, ping, routage statique, TTL expiré, UDP, DNS, DHCP, TCP, HTTP, débit (goulot d'étranglement), diagnostic (réseau mal configuré).
-- Un **vrai moteur de simulation** : switches qui apprennent les adresses MAC, routeurs qui décrémentent le TTL et suivent leur table de routage, caches ARP, ports ouverts ou fermés, connexions TCP avec numéros de séquence, pertes et retransmissions.
-- **Commandes** : lecture, pause, pas à pas, vitesse de ×0,25 à ×4, réinitialisation ; au clavier aussi.
-- **Explications** de chaque étape et **journal** des messages, avec une couleur par protocole.
-
-| Inspecteur de paquet | Fiche d'équipement et lien saturé |
-| --- | --- |
-| ![Inspecteur : champs Ethernet, IP, ICMP d'un paquet choisi dans le journal](docs/captures/inspecteur-paquet.jpg) | ![Fiche du switch : ports, débits, charge ; le lien vers le serveur en rouge](docs/captures/fiche-debit.jpg) |
-
-- **Inspecteur** : un clic sur un message du journal ou sur un paquet en vol affiche son trajet et tous ses champs (Ethernet, IP, UDP/TCP, ARP, DNS, DHCP, HTTP).
-- **Fiche d'équipement**, comme une fiche produit : modèle (catalogue générique, références fictives), caractéristiques, ports avec leur vitesse et l'équipement relié, **débit et charge en direct**. Les câbles changent de couleur selon leur charge.
-
-### Diagnostiquer
-
-![Recommandations : problèmes triés par gravité, avec cause et correction ; le routeur concerné est mis en évidence](docs/captures/recommandations.jpg)
-
-L'onglet **Recommandations** analyse la topologie, la configuration et le trafic mesuré : adresse en double, passerelle hors sous-réseau, route manquante, câble trop lent, lien saturé, boucle de commutation, point de défaillance unique… Chaque problème donne sa cause et sa correction ; un clic le montre dans la scène.
-
-### Construire
-
-![Éditeur : configuration de l'équipement sélectionné (adresse, passerelle, rôles)](docs/captures/editeur.jpg)
-
-Le mode **Construire** permet d'ajouter des équipements du catalogue, de les déplacer à la souris ou au doigt, de les relier, de configurer adresses (proposées automatiquement), passerelles, routes et rôles (serveur DHCP, DNS, web), puis de **jouer** la topologie avec l'un des 9 protocoles. Le diagnostic suit la construction en direct. Les topologies s'enregistrent dans le navigateur et s'exportent en JSON.
-
-### Partout, même hors ligne, même en VR
-
-| Réalité virtuelle (émulateur) | Téléphone |
-| --- | --- |
-| ![Session VR : maquette, panneaux de fiche, d'explications et de recommandations, pupitre de commandes](docs/captures/vr.jpg) | ![Version mobile](docs/captures/mobile.jpg) |
-
-- **VR (WebXR)** : la topologie devient une maquette posée devant soi ; pupitre de commandes, fiche d'équipement, explications et recommandations en 3D, sélection au rayon des manettes.
-- **PWA** : bouton « Installer », fonctionnement hors ligne après la première visite.
-- **Rendu 100 % WebGPU** (Three.js r187), y compris en VR ; sans WebGPU, un message l'indique.
-
-## 3. Lancer le projet
-
-Il n'y a rien à compiler : il suffit de servir le dossier. WebXR, WebGPU et le Service Worker exigent **HTTPS ou `localhost`** ; ouvrir `index.html` directement (`file://`) ne fonctionne pas.
+Prérequis : [Node.js](https://nodejs.org) 20 ou plus récent. Aucune dépendance à installer.
 
 ```bash
-git clone https://github.com/Bensabbehayoub/3D-network-topology.git
-cd 3D-network-topology
-
-python -m http.server 8000        # puis http://localhost:8000
-node --test                       # tests automatiques (Node 22 ou plus récent)
+git clone https://github.com/<compte>/<depot>.git
+cd <depot>
+npm start        # puis ouvrir http://localhost:8080
+npm test         # tests automatiques
 ```
 
-Navigateur : **Chrome ou Edge récents** (WebGPU). Pendant le développement, cocher *Disable cache* dans les outils (F12, onglet *Network*) : sinon le Service Worker peut servir une version précédente.
+Ouvrir `index.html` par un double-clic ne fonctionne pas (les modules JavaScript exigent un serveur) : passer par `npm start`.
 
-Déploiement : chaque fusion dans `main` relance la CI, qui teste, publie le site sur GitHub Pages puis vérifie le site en HTTPS. Aucune action manuelle ([`docs/ci-cd.md`](docs/ci-cd.md)).
+## Documentation
 
-## 4. Tester la VR sans casque
+| Document | Contenu |
+| --- | --- |
+| [Manuel utilisateur](docs/manuel.md) | navigation, ping, inspection, installation, VR, dépannage |
+| [Cahier conceptuel](docs/cahier-conceptuel.md) | besoins et diagrammes : cas d'utilisation, séquence du ping, classes, déploiement |
+| [Architecture](docs/architecture.md) | organisation du code et choix techniques |
+| [Lancement et déploiement](docs/lancement-deploiement.md) | serveur local, GitHub Pages, publication d'une version |
+| [Simulation](docs/simulation.md) · [Rendu 3D](docs/rendu-3d.md) | fonctionnement détaillé des deux moteurs |
+| [Contrats communs](docs/contrats.md) · [Format des scénarios](docs/format-scenario.md) · [API de rendu](docs/api-rendu.md) | interfaces entre les parties |
+| [Protocoles](docs/protocoles/) | une page par protocole, avec ses simplifications pédagogiques |
+| [Débit](docs/debit.md) · [Diagnostic](docs/diagnostic.md) · [Éditeur](docs/editeur.md) · [VR en WebGPU](docs/vr-webgpu.md) · [Laboratoire](docs/laboratoire.md) · [Consoles](docs/console.md) | compléments demandés par le superviseur (S5 à S7) |
+| [Origine des ressources](ATTRIBUTION.md) | bibliothèques, modèles, données et aides extérieures |
 
-1. Installer l'extension **Immersive Web Emulator** dans Chrome (Chrome Web Store, éditeur Meta).
-2. Ouvrir l'application, puis les outils de développement (F12), onglet **WebXR**, et choisir un appareil (par exemple Meta Quest 3).
-3. Le badge en haut à droite affiche **« WebXR détectée »** avec un point vert : cliquer sur **Entrer en VR**.
-4. Dans l'onglet WebXR, déplacer le casque et les manettes ; viser un bouton du pupitre ou un équipement et appuyer sur la gâchette. **Quitter la VR** ramène au mode classique.
+## Organisation du dépôt
 
-Détails : [`docs/manuel.md`](docs/manuel.md#réalité-virtuelle). Sans WebXR, le mode 2D reste entièrement utilisable.
-
-## 5. Architecture technique
-
-| Besoin | Choix | Pourquoi |
-| --- | --- | --- |
-| Rendu 3D | **Three.js r187**, `WebGPURenderer`, copié dans `vendor/three/` | Rendu 100 % WebGPU demandé par le superviseur, y compris en VR (pont `src/render/xrBridge.mjs` pour l'émulateur). Essais : [`docs/decision-renderer.md`](docs/decision-renderer.md). |
-| Réalité virtuelle | **WebXR Device API** (`immersive-vr`), testée avec Immersive Web Emulator | Aucun casque disponible ; même code pour un vrai casque. |
-| Simulation | Moteur **à évènements discrets** en JavaScript pur | Déterministe (pause, pas à pas, vitesse cohérents), testable sous Node, indépendant du nombre d'images par seconde. |
-| Application | **PWA** : `manifest.json` + Service Worker | Accès par URL, installation facultative, hors ligne. |
-| Hébergement | **GitHub Pages** en HTTPS, déployé par GitHub Actions | HTTPS obligatoire pour WebXR, WebGPU et le Service Worker. |
-| Code | Modules ES natifs, **aucune étape de build, aucune dépendance** à l'exécution, aucun CDN | Le dépôt est servi tel quel ; le hors ligne reste possible. |
-
-`main.js` charge quatre pôles dans l'ordre (`sim`, `render`, `ui`, `xr`) ; chacun expose `init(app)` et ne parle aux autres que par des **contrats** ([`docs/simulation/contrats.md`](docs/simulation/contrats.md)).
-
-```mermaid
-flowchart LR
-    main["main.js"] --> sim & render & ui & xr
-    subgraph sim["Pôle sim"]
-      engine["moteur à évènements<br/>commandes, horloge"]
-      stack["pile réseau, équipements,<br/>protocoles, trafic"]
-      diag["diagnostic, construction"]
-    end
-    subgraph render["Pôle render"]
-      scene["Three.js WebGPU<br/>scène, paquets, charge des liens"]
-    end
-    subgraph ui["Pôle ui"]
-      panels["commandes, inspecteur, explications,<br/>recommandations, éditeur"]
-    end
-    subgraph xr["Pôle xr"]
-      vr["session VR, manettes,<br/>panneaux 3D"]
-    end
-    scenarios[("scenarios/*.json")] --> sim
-    sim -- "bus d'évènements" --> render & ui & xr
-    ui -- "commandes" --> sim
-    xr -- "startXR(session)" --> render
+```
+index.html, styles.css     page et style
+main.mjs                    assemble les quatre parties
+simulation.mjs, src/sim/    moteur de simulation, équipements, protocoles
+src/render/                scène 3D (Three.js, WebGPURenderer)
+src/ui/                    interface
+src/xr/                    mode VR (WebXR)
+scenarios/                 scénarios JSON
+assets/                    modèles GLB, icônes
+vendor/three/              Three.js r187 (version figée)
+manifest.json, sw.mjs       PWA
+tests/                     tests automatiques
+tools/                     serveur local et scripts de génération
+docs/                      documentation
 ```
 
-Détails, diagrammes de déploiement, de séquence et de classes : [`docs/architecture.md`](docs/architecture.md) et [`docs/cahier-conceptuel.md`](docs/cahier-conceptuel.md).
+## Ajouter un scénario
 
-```text
-index.html, styles.css      page et mise en page
-main.js                     charge les quatre pôles, enregistre le Service Worker
-manifest.json, sw.js        PWA (installation, hors ligne)
-simulation.mjs               façade publique du pôle sim
-src/sim/                    moteur, pile réseau, équipements, protocoles, trafic, diagnostic, éditeur
-src/render/                 scène WebGPU, topologie, paquets, pont WebXR
-src/ui/                     interface : commandes, inspecteur, journal, recommandations, éditeur
-src/xr/                     session VR, manettes, panneaux 3D
-scenarios/                  scénarios fournis (JSON) et leur liste (index.json)
-assets/                     modèles 3D générés par script, icônes de la PWA
-tests/                      tests du moteur (node --test) ; les autres sont à côté de leur module
-tools/                      précache hors ligne, icônes, vérification HTTPS et TLS
-vendor/three/               Three.js r187 (build WebGPU)
-docs/                       documentation
-```
+1. Écrire `scenarios/mon-scenario.json` en suivant le [format](docs/format-scenario.md).
+2. L'ajouter à `scenarios/index.json`.
+3. `npm test` vérifie qu'il est valide ; `UPDATE_GOLDEN=1 node --test tests/regression.test.mjs` enregistre sa trace de référence.
 
-## 6. Tests et intégration continue
+## Règles de contribution
 
-- **393 tests automatiques** (`node --test`, sans navigateur), à 0 échec : moteur, chaque protocole, équipements, diagnostic, éditeur, interface, rendu, VR, PWA, CI.
-- La CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) teste chaque pull request ; chaque fusion dans `main` est publiée, puis le site est vérifié en HTTPS (version TLS, suite de chiffrement, certificat) ; la vérification est refaite chaque semaine.
-- Les fonctionnalités sont aussi vérifiées dans Chrome piloté par script (mode classique, mobile, VR émulée, hors ligne) : voir [`docs/avancement.md`](docs/avancement.md).
+- Chacun ne modifie que ses fichiers (`.github/CODEOWNERS`). Un bug chez un autre = une issue assignée à son propriétaire.
+- Les contrats communs (`src/sim/events.mjs`, le format des scénarios, `index.html`) ne changent que par une pull request approuvée par les quatre.
+- Push quotidien sur sa branche `feature/<membre>-<sujet>` ; fusion dans `main` le mercredi et le dimanche, après `git pull --rebase origin main`.
+- `main` reste toujours exécutable : les tests passent avant toute fusion.
 
-## 7. Équipe et organisation
+## Équipe
 
-| Membre | GitHub | Pôle d'origine | Livrables écrits |
-| --- | --- | --- | --- |
-| **Ramy Driouech** | [ramydriwech](https://github.com/ramydriwech) | Interface pédagogique (`src/ui/`, `index.html`, `styles.css`) | Cas d'utilisation, cahier conceptuel, manuel utilisateur, vidéo |
-| **Mohamed Aziz Saoudi** | [zyyyyyyyyyyz](https://github.com/zyyyyyyyyyyz) | Rendu 3D (`src/render/`, `vendor/three/`, `assets/models/`) | Diagramme de séquence du ping, captures et montage vidéo |
-| **Khalil Krifa** | [111JOJO111](https://github.com/111JOJO111) | Moteur de simulation (`simulation.mjs`, `src/sim/`, `tests/`) | Diagramme de classes, doc de la simulation |
-| **Ayoub Ben Sabbeh** | [Bensabbehayoub](https://github.com/Bensabbehayoub) | Plateforme et XR (`main.js`, `sw.js`, `.github/`, `tools/`, `src/xr/`) | Diagramme de déploiement, doc de déploiement |
+| Membre | Responsabilités |
+| --- | --- |
+| Rami Driouech | interface, page et style, DHCP, HTTP, manuel |
+| Mohamed Aziz Saoudi | rendu 3D, modèles, ICMP, UDP, DNS |
+| Khalil Krifa | moteur de simulation, contrats, hôte et routeur, ARP, TCP, routage |
+| Ayoub Ben Sabbeh | démarrage, PWA, CI et déploiement, mode VR, animation des paquets, switch |
 
-- **Sprints S1 et S2** : un pôle par membre, propriétaire de ses fichiers (CODEOWNERS), fusion par pull request relue.
-- **Refonte (phases 1 à 9, à partir du 12 novembre)**, demandée par le superviseur : la répartition par fichiers est suspendue, l'architecture en quatre pôles est gardée. Chaque phase suit le même cycle : plan court, accord, code et tests, vérification dans le navigateur, puis un commit par phase. Suivi et décisions : [`docs/avancement.md`](docs/avancement.md).
-- **Méthode** : XP, sprint d'une semaine, démonstration sur GitHub Pages. **Définition de « terminé »** : tests verts, aucune erreur dans la console, vérifié sur PC et en largeur mobile ; pour un protocole, un test de la séquence de messages et une explication pour chaque étape.
-- Usage des assistants IA et origine de chaque ressource : [`ATTRIBUTION.md`](ATTRIBUTION.md).
+Superviseur : Dr. Eng. Mohamed Becha Kaaniche.
+
+## Licence
+
+Code sous licence MIT (voir `LICENSE`). Three.js : licence MIT (`vendor/three/LICENSE`).

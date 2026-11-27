@@ -1,86 +1,103 @@
-# Propriété des fichiers. Sur chaque ligne : le propriétaire, puis son binôme.
+# Qui possède quel fichier (onglet « Fichiers » du plan). GitHub demande automatiquement
+# la relecture du propriétaire quand une pull request touche l'un de ses fichiers.
+# La DERNIÈRE règle qui correspond l'emporte : les règles précises sont donc en bas.
 #
-# Le binôme n'a pas de droit de commit sur ces fichiers. Il est là parce que GitHub
-# interdit à l'auteur d'approuver sa propre pull request : avec un seul propriétaire,
-# toute PR sur ses propres fichiers serait impossible à fusionner.
-# Binômes : Khalil <-> Ayoub, Aziz <-> Ramy.
-#
-# La dernière règle qui correspond l'emporte : du général vers le particulier.
-# docs/conception/ : chaque diagramme appartient à son auteur ; ajouter une ligne par nouveau diagramme.
+# À FAIRE UNE FOIS : remplacer les quatre identifiants ci-dessous par les vrais noms
+# d'utilisateur GitHub de l'équipe (rechercher/remplacer dans ce fichier).
+#   @GITHUB-RAMY    Rami Driouech
+#   @GITHUB-AZIZ    Mohamed Aziz Saoudi
+#   @GITHUB-KHALIL  Khalil Krifa
+#   @GITHUB-AYOUB   Ayoub Ben Sabbeh
 
-# Ramy : interface
-/index.html                     @ramydriwech @zyyyyyyyyyyz
-/styles.css                     @ramydriwech @zyyyyyyyyyyz
-/README.md                      @ramydriwech @zyyyyyyyyyyz
-/src/ui/                        @ramydriwech @zyyyyyyyyyyz
-/docs/manuel.md                 @ramydriwech @zyyyyyyyyyyz
-/docs/cahier-conceptuel.md      @ramydriwech @zyyyyyyyyyyz
-/docs/conception/.gitkeep       @ramydriwech @zyyyyyyyyyyz
-/docs/conception/maquette.svg   @ramydriwech @zyyyyyyyyyyz
-/docs/conception/maquette-mobile.svg @ramydriwech @zyyyyyyyyyyz
-/docs/conception/cas-utilisation.md  @ramydriwech @zyyyyyyyyyyz
-/docs/conception/cas-utilisation.svg @ramydriwech @zyyyyyyyyyyz
+# --- Ramy : page, style, interface, DHCP et HTTP
+/index.html                     @GITHUB-RAMY
+/styles.css                     @GITHUB-RAMY
+/src/ui/                        @GITHUB-RAMY
+/README.md                      @GITHUB-RAMY
+/docs/manuel.md                 @GITHUB-RAMY
+/docs/cahier-conceptuel.md      @GITHUB-RAMY
+/docs/conception/maquette.*     @GITHUB-RAMY
+/docs/conception/cas-utilisation.md @GITHUB-RAMY
 
-# Aziz : rendu 3D
-/src/render/                    @zyyyyyyyyyyz @ramydriwech
-/vendor/three/                  @zyyyyyyyyyyz @ramydriwech
-/assets/models/                 @zyyyyyyyyyyz @ramydriwech
+# --- Aziz : rendu 3D, Three.js figé, modèles, ICMP, UDP, DNS
+/src/render/                    @GITHUB-AZIZ
+/vendor/three/                  @GITHUB-AZIZ
+/assets/models/                 @GITHUB-AZIZ
+/tools/make-models.mjs          @GITHUB-AZIZ
+/docs/api-rendu.md              @GITHUB-AZIZ
+/docs/rendu-3d.md               @GITHUB-AZIZ
+/docs/tests-appareils.md        @GITHUB-AZIZ
+/docs/conception/sequence-ping.md @GITHUB-AZIZ
 
-# Khalil : moteur de simulation
-/simulation.mjs                  @111JOJO111 @Bensabbehayoub
-/src/sim/                       @111JOJO111 @Bensabbehayoub
-/tests/                         @111JOJO111 @Bensabbehayoub
-/docs/architecture.md           @111JOJO111 @Bensabbehayoub
-/docs/simulation/               @111JOJO111 @Bensabbehayoub
+# --- Khalil : moteur, contrats communs, PC et routeur, ARP, TCP, routage
+/simulation.mjs                  @GITHUB-KHALIL
+/src/sim/                       @GITHUB-KHALIL
+/tests/                         @GITHUB-KHALIL
+/docs/format-scenario.md        @GITHUB-KHALIL
+/docs/contrats.md               @GITHUB-KHALIL
+/docs/simulation.md             @GITHUB-KHALIL
+/docs/architecture.md           @GITHUB-KHALIL
+/docs/conception/classes.md     @GITHUB-KHALIL
 
-# Ayoub : plateforme et XR
-/main.js                        @Bensabbehayoub @111JOJO111
-/manifest.json                  @Bensabbehayoub @111JOJO111
-/package.json                   @Bensabbehayoub @111JOJO111
-/.gitattributes                 @Bensabbehayoub @111JOJO111
-/.gitignore                     @Bensabbehayoub @111JOJO111
-/sw.js                          @Bensabbehayoub @111JOJO111
-/.github/                       @Bensabbehayoub @111JOJO111
-/tools/                         @Bensabbehayoub @111JOJO111
-/assets/icons/                  @Bensabbehayoub @111JOJO111
-/src/xr/                        @Bensabbehayoub @111JOJO111
-/src/render/packetAnimator.mjs   @Bensabbehayoub @111JOJO111
-/src/sim/devices/switch.mjs      @Bensabbehayoub @111JOJO111
-/tests/switch.test.mjs           @Bensabbehayoub @111JOJO111
-/tests/packetAnimator.test.mjs   @Bensabbehayoub @111JOJO111
-/tests/platform.test.mjs         @Bensabbehayoub @111JOJO111
-/scenarios/ping.json            @Bensabbehayoub @111JOJO111
-/docs/decision-renderer.md      @Bensabbehayoub @111JOJO111
+# --- Ayoub : démarrage, PWA, CI, déploiement, VR, animation des paquets, switch
+/main.mjs                        @GITHUB-AYOUB
+/manifest.json                  @GITHUB-AYOUB
+/sw.mjs                          @GITHUB-AYOUB
+/package.json                   @GITHUB-AYOUB
+/.github/                       @GITHUB-AYOUB
+/tools/                         @GITHUB-AYOUB
+/src/xr/                        @GITHUB-AYOUB
+/assets/icons/                  @GITHUB-AYOUB
+/docs/choix-moteur-rendu.md     @GITHUB-AYOUB
+/docs/lancement-deploiement.md  @GITHUB-AYOUB
+/docs/lighthouse.md             @GITHUB-AYOUB
+/docs/conception/deploiement.md @GITHUB-AYOUB
 
-# Protocoles : l'auteur possède ses quatre fichiers
-/src/sim/protocols/arp.mjs       @111JOJO111 @Bensabbehayoub
-/scenarios/arp.json             @111JOJO111 @Bensabbehayoub
-/tests/arp.test.mjs              @111JOJO111 @Bensabbehayoub
-/docs/protocoles/arp.md         @111JOJO111 @Bensabbehayoub
-/src/sim/protocols/tcp.mjs       @111JOJO111 @Bensabbehayoub
-/scenarios/tcp.json             @111JOJO111 @Bensabbehayoub
-/tests/tcp.test.mjs              @111JOJO111 @Bensabbehayoub
-/docs/protocoles/tcp.md         @111JOJO111 @Bensabbehayoub
-/scenarios/routage.json         @111JOJO111 @Bensabbehayoub
-/docs/protocoles/routage.md     @111JOJO111 @Bensabbehayoub
+# --- Exceptions à l'intérieur des dossiers ci-dessus
+/src/render/packetAnimator.mjs   @GITHUB-AYOUB
+/src/sim/devices/switch.mjs      @GITHUB-AYOUB
+/scenarios/ping.json            @GITHUB-AYOUB
+/tests/switch.test.mjs           @GITHUB-AYOUB
+/tests/precache.test.mjs         @GITHUB-AYOUB
+/tools/make-models.mjs          @GITHUB-AZIZ
 
-/src/sim/protocols/icmp.mjs      @zyyyyyyyyyyz @ramydriwech
-/tests/icmp.test.mjs             @zyyyyyyyyyyz @ramydriwech
-/docs/protocoles/icmp.md        @zyyyyyyyyyyz @ramydriwech
-/src/sim/protocols/udp.mjs       @zyyyyyyyyyyz @ramydriwech
-/scenarios/udp.json             @zyyyyyyyyyyz @ramydriwech
-/tests/udp.test.mjs              @zyyyyyyyyyyz @ramydriwech
-/docs/protocoles/udp.md         @zyyyyyyyyyyz @ramydriwech
-/src/sim/protocols/dns.mjs       @zyyyyyyyyyyz @ramydriwech
-/scenarios/dns.json             @zyyyyyyyyyyz @ramydriwech
-/tests/dns.test.mjs              @zyyyyyyyyyyz @ramydriwech
-/docs/protocoles/dns.md         @zyyyyyyyyyyz @ramydriwech
+# --- Protocoles : code, scénario, tests et documentation vont ensemble
+/src/sim/protocols/dhcp.mjs      @GITHUB-RAMY
+/src/sim/protocols/http.mjs      @GITHUB-RAMY
+/scenarios/dhcp.json            @GITHUB-RAMY
+/scenarios/http.json            @GITHUB-RAMY
+/tests/dhcp.test.mjs             @GITHUB-RAMY
+/tests/http.test.mjs             @GITHUB-RAMY
+/tests/ui-i18n.test.mjs          @GITHUB-RAMY
+/docs/protocoles/dhcp.md        @GITHUB-RAMY
+/docs/protocoles/http.md        @GITHUB-RAMY
 
-/src/sim/protocols/dhcp.mjs      @ramydriwech @zyyyyyyyyyyz
-/scenarios/dhcp.json            @ramydriwech @zyyyyyyyyyyz
-/tests/dhcp.test.mjs             @ramydriwech @zyyyyyyyyyyz
-/docs/protocoles/dhcp.md        @ramydriwech @zyyyyyyyyyyz
-/src/sim/protocols/http.mjs      @ramydriwech @zyyyyyyyyyyz
-/scenarios/http.json            @ramydriwech @zyyyyyyyyyyz
-/tests/http.test.mjs             @ramydriwech @zyyyyyyyyyyz
-/docs/protocoles/http.md        @ramydriwech @zyyyyyyyyyyz
+/src/sim/protocols/icmp.mjs      @GITHUB-AZIZ
+/src/sim/protocols/udp.mjs       @GITHUB-AZIZ
+/src/sim/protocols/dns.mjs       @GITHUB-AZIZ
+/scenarios/udp.json             @GITHUB-AZIZ
+/scenarios/dns.json             @GITHUB-AZIZ
+/tests/icmp.test.mjs             @GITHUB-AZIZ
+/tests/udp.test.mjs              @GITHUB-AZIZ
+/tests/dns.test.mjs              @GITHUB-AZIZ
+/tests/render-api.test.mjs       @GITHUB-AZIZ
+/tests/packetStyles.test.mjs     @GITHUB-AZIZ
+/docs/protocoles/icmp.md        @GITHUB-AZIZ
+/docs/protocoles/udp.md         @GITHUB-AZIZ
+/docs/protocoles/dns.md         @GITHUB-AZIZ
+
+/scenarios/topologie-demo.json  @GITHUB-KHALIL
+/scenarios/tcp.json             @GITHUB-KHALIL
+/scenarios/routage.json         @GITHUB-KHALIL
+/scenarios/ipv6.json            @GITHUB-KHALIL
+/docs/protocoles/arp.md         @GITHUB-KHALIL
+/docs/protocoles/tcp.md         @GITHUB-KHALIL
+/docs/protocoles/routage.md     @GITHUB-KHALIL
+/docs/protocoles/ipv6.md        @GITHUB-KHALIL
+
+# --- Fichiers partagés (contrats) : modification = pull request approuvée par les quatre
+/src/sim/events.mjs              @GITHUB-RAMY @GITHUB-AZIZ @GITHUB-KHALIL @GITHUB-AYOUB
+/src/sim/scenario.mjs            @GITHUB-RAMY @GITHUB-AZIZ @GITHUB-KHALIL @GITHUB-AYOUB
+/docs/format-scenario.md        @GITHUB-RAMY @GITHUB-AZIZ @GITHUB-KHALIL @GITHUB-AYOUB
+/index.html                     @GITHUB-RAMY @GITHUB-AZIZ @GITHUB-KHALIL @GITHUB-AYOUB
+/scenarios/index.json           @GITHUB-RAMY @GITHUB-AZIZ @GITHUB-KHALIL @GITHUB-AYOUB

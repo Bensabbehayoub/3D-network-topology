@@ -1,238 +1,152 @@
-// Pôle xr (Ayoub) : détection de la WebXR Device API, statut affiché dans #xr-slot,
-// entrée et sortie de la session immersive-vr.
+// Session VR : le bouton « Entrer en VR » et tout ce qui se passe à l'entrée et à la
+// sortie du mode immersif.
 //
-// Sans casque, on teste dans Chrome avec l'extension Immersive Web Emulator (cahier §3.2).
-// Si WebXR est absente, le statut l'indique et l'application reste en mode 2D (souris / tactile).
-//
-// La détection est séparée de l'affichage : detectCapabilities() et describeStatus() sont
-// testables sous Node avec un faux environnement (voir session.test.mjs).
+// À l'entrée : la navigation à la souris est suspendue, la scène passe en mode VR et un
+// panneau de contrôle 3D apparaît (le HTML n'est pas visible dans le casque).
+// À la sortie : tout est remis exactement comme avant.
 
-/** Fonctionnalités demandées à l'ouverture de la session (facultatives : la session s'ouvre sans). */
-export const SESSION_OPTIONS = Object.freeze({ optionalFeatures: ['local-floor', 'bounded-floor'] });
+import { el } from '../ui/dom.mjs';
+import { onLangChange, registerStrings, t } from '../ui/i18n.mjs';
+import { toast } from '../ui/toast.mjs';
+import { createVRPanel } from './vrPanel.mjs';
+import { initControllers } from './controllers.mjs';
+import { isVRSupported } from './support.mjs';
+import { openVR } from './gpuBridge.mjs';
+import { combinePanels, createVRInfoPanel } from './vrInfoPanel.mjs';
+import { createVRConsole } from './vrConsole.mjs';
 
-/**
- * Options de session : SESSION_OPTIONS, plus les fonctionnalités demandées par le rendu
- * (« webgpu » : voie native de la VR en WebGPU, voir src/render/renderers.mjs).
- * @param {string[]} [extra] app.render.xrSessionFeatures()
- */
-export function sessionOptions(extra = []) {
-  const optionalFeatures = [...new Set([...SESSION_OPTIONS.optionalFeatures, ...(Array.isArray(extra) ? extra : [])])];
-  return { optionalFeatures };
-}
+registerStrings({
+  fr: {
+    'xr.enter': 'Entrer en VR', 'xr.exit': 'Quitter la VR',
+    'xr.enter.tip': 'Explorer la topologie en réalité virtuelle (casque ou Immersive Web Emulator)',
+    'xr.failed': 'Impossible d\'ouvrir la session VR : {message}',
+    'xr.unavailable': 'VR indisponible',
+    'xr.unavailable.tip': 'Aucun casque ni émulateur WebXR détecté. L\'application reste entièrement utilisable à l\'écran. Pour essayer la VR sur PC : installez l\'extension Immersive Web Emulator dans Chrome puis rechargez la page.',
+    'xr.fallback': 'La VR n\'est pas disponible sur cet appareil : vous restez à l\'écran.',
+    'xr.needWebGPUXR': 'Ce casque ne sait pas encore afficher du WebGPU en VR (il lui manque XRGPUBinding). Activez « WebXR WebGPU » dans les réglages expérimentaux du navigateur du casque, puis rechargez la page.',
+    'xr.mode.native': 'VR WebGPU (directe)', 'xr.mode.bridge': 'VR WebGPU (pont pour émulateur)',
+  },
+  en: {
+    'xr.enter': 'Enter VR', 'xr.exit': 'Exit VR',
+    'xr.enter.tip': 'Explore the topology in virtual reality (headset or Immersive Web Emulator)',
+    'xr.failed': 'Could not open the VR session: {message}',
+    'xr.unavailable': 'VR unavailable',
+    'xr.unavailable.tip': 'No WebXR headset or emulator detected. The app remains fully usable on screen. To try VR on a PC: install the Immersive Web Emulator extension in Chrome, then reload the page.',
+    'xr.fallback': 'VR is not available on this device: you stay on screen.',
+    'xr.needWebGPUXR': 'This headset cannot display WebGPU in VR yet (it lacks XRGPUBinding). Enable "WebXR WebGPU" in the headset browser\'s experimental settings, then reload the page.',
+    'xr.mode.native': 'WebGPU VR (direct)', 'xr.mode.bridge': 'WebGPU VR (emulator bridge)',
+  },
+});
 
-async function supports(xr, mode) {
-  try {
-    return Boolean(await xr.isSessionSupported(mode));
-  } catch {
-    return false; // ex. bloqué par une politique de permissions
-  }
-}
+export function initVRSession(app, slot) {
+  const { render } = app;
+  const xr = render.renderer ? render.renderer.xr : null;
+  const button = el('button', { type: 'button', class: 'btn btn-vr', id: 'vr-button' });
+  slot.replaceChildren(button);
 
-/**
- * Détecte ce que le navigateur sait faire.
- * @param {object} [env] globalThis par défaut ; un faux objet dans les tests
- * Rendu 100 % WebGPU : on ne teste pas WebGL (le tester créerait un contexte WebGL).
- * @returns {Promise<{ secureContext: boolean, webxr: boolean, immersiveVR: boolean,
- *   immersiveAR: boolean, webgpu: boolean, xrGPUBinding: boolean }>}
- */
-export async function detectCapabilities(env = globalThis) {
-  const navigator = env.navigator ?? {};
-  const xr = navigator.xr;
-  const webxr = Boolean(xr && typeof xr.isSessionSupported === 'function');
-
-  return {
-    secureContext: env.isSecureContext === true,
-    webxr,
-    immersiveVR: webxr ? await supports(xr, 'immersive-vr') : false,
-    immersiveAR: webxr ? await supports(xr, 'immersive-ar') : false,
-    webgpu: Boolean(navigator.gpu),
-    // API WebXR/WebGPU du navigateur ; le pont de l'émulateur (src/render/xrBridge.mjs) n'est pas compté.
-    xrGPUBinding: typeof env.XRGPUBinding === 'function' && env.XRGPUBinding.isTopologyBridge !== true,
-  };
-}
-
-/**
- * Statut principal affiché à l'utilisateur.
- * @returns {{ state: 'vr' | 'no-vr' | 'insecure' | 'absent', label: string, hint: string }}
- */
-export function describeStatus(caps) {
-  if (!caps.secureContext) {
-    return {
-      state: 'insecure',
-      label: 'WebXR non détectée',
-      hint: 'WebXR exige HTTPS (ou localhost). Ouvrez le site GitHub Pages en https://. Mode 2D actif.',
-    };
-  }
-  if (!caps.webxr) {
-    return {
-      state: 'absent',
-      label: 'WebXR non détectée',
-      hint: 'Ce navigateur ne fournit pas la WebXR Device API. Mode 2D actif. Pour tester la VR : Chrome + extension Immersive Web Emulator.',
-    };
-  }
-  if (!caps.immersiveVR) {
-    return {
-      state: 'no-vr',
-      label: 'WebXR détectée',
-      hint: 'L\'API est présente mais aucun casque (réel ou émulé) n\'accepte une session immersive-vr. Activez un appareil dans Immersive Web Emulator.',
-    };
-  }
-  return {
-    state: 'vr',
-    label: 'WebXR détectée',
-    hint: 'Session immersive-vr disponible : cliquez sur « Entrer en VR ».',
-  };
-}
-
-/**
- * Lignes du détail technique (une par capacité testée).
- * @param {object} caps résultat de detectCapabilities
- * @param {{ classic: string | null, xr: { backend: string, path: string } | null } | null} [rendering]
- *   rendu réellement utilisé (app.render.getRenderingInfo()), absent si la scène n'est pas chargée
- */
-export function capabilityRows(caps, rendering = null) {
-  const yes = (value, onText = 'détecté', offText = 'non détecté') => (value ? onText : offText);
-  return [
-    { label: 'Contexte sécurisé (HTTPS)', ok: caps.secureContext, value: yes(caps.secureContext, 'oui', 'non') },
-    { label: 'WebXR Device API (navigator.xr)', ok: caps.webxr, value: yes(caps.webxr, 'détectée', 'non détectée') },
-    { label: 'Session immersive-vr', ok: caps.immersiveVR, value: yes(caps.immersiveVR, 'prise en charge', 'non prise en charge') },
-    { label: 'Session immersive-ar (option F10)', ok: caps.immersiveAR, value: yes(caps.immersiveAR, 'prise en charge', 'non prise en charge') },
-    { label: 'WebGPU (navigator.gpu)', ok: caps.webgpu, value: yes(caps.webgpu, 'détecté', 'non détecté : WebGPU requis') },
-    { label: 'XRGPUBinding (WebXR + WebGPU)', ok: true, value: caps.xrGPUBinding ? 'fourni par le navigateur' : 'fourni par le pont de l\'émulateur' },
-    { label: 'Rendu en mode classique', ok: Boolean(rendering?.classic), value: classicRenderingText(rendering) },
-    { label: 'Rendu en VR', ok: caps.immersiveVR && Boolean(rendering?.classic), value: xrRenderingText(rendering) },
-  ];
-}
-
-function classicRenderingText(rendering) {
-  if (!rendering?.classic) return 'scène 3D indisponible (WebGPU requis)';
-  return `${rendering.classic} (WebGPURenderer)`;
-}
-
-function xrRenderingText(rendering) {
-  if (!rendering?.classic) return 'indisponible (WebGPU requis)';
-  if (rendering.xr) return `${rendering.xr.backend} — ${rendering.xr.path === 'natif' ? 'XRGPUBinding du navigateur' : 'pont WebGPU de l\'émulateur'}`;
-  return 'WebGPU (WebGPURenderer), aucun contexte WebGL';
-}
-
-/**
- * Affiche le statut et le bouton VR dans #xr-slot.
- * @param {HTMLElement} container élément #xr-slot
- * @param {object} app objet partagé (app.render.startXR est utilisé pour afficher la scène en VR)
- * @param {object} [env] globalThis par défaut
- * @param {{ onSessionStart?: (session: object) => void, onSessionEnd?: () => void }} [hooks]
- *   appelés quand la scène est affichée dans le casque, puis à la fin de la session (interface VR)
- */
-export async function mount(container, app, env = globalThis, hooks = {}) {
-  const doc = container.ownerDocument;
-  let caps = await detectCapabilities(env);
   let session = null;
+  let panel = null;
+  let saved = null; // position de la caméra avant l'entrée en VR
+  let controllers = null;
 
-  container.textContent = '';
-  const wrapper = doc.createElement('div');
-  wrapper.className = 'xr-status';
+  function refresh() {
+    const usable = !!xr && app.xr.supported;
+    // Sans WebXR, le bouton reste visible mais grisé, avec l'explication en infobulle :
+    // l'utilisateur comprend pourquoi et sait que l'application fonctionne à l'écran.
+    button.textContent = usable ? t(session ? 'xr.exit' : 'xr.enter') : t('xr.unavailable');
+    button.title = usable ? t('xr.enter.tip') : t('xr.unavailable.tip');
+    // Grisé mais pas désactivé : sans VR, un clic ouvre le panneau « Technologies » (ce qui manque).
+    button.classList.toggle('is-disabled', !usable);
+  }
 
-  const details = doc.createElement('details');
-  details.className = 'xr-details';
-  const summary = doc.createElement('summary');
-  summary.className = 'xr-badge';
-  const dot = doc.createElement('span');
-  dot.className = 'xr-dot';
-  dot.setAttribute('aria-hidden', 'true');
-  const text = doc.createElement('span');
-  summary.append(dot, text);
-  const panel = doc.createElement('div');
-  panel.className = 'xr-panel';
-  const hint = doc.createElement('p');
-  hint.className = 'xr-hint';
-  const list = doc.createElement('dl');
-  list.className = 'xr-list';
-  panel.append(hint, list);
-  details.append(summary, panel);
+  let opened = null; // { session, mode, rig, end }
+  let infoPanel = null;
+  let vrConsole = null;
+  function onStart() {
+    saved = { position: render.camera.position.clone(), quaternion: render.camera.quaternion.clone() };
+    render.controls.enabled = false;
+    // En VR, Steve est dans le laboratoire, à l'échelle réelle (src/render/lab.mjs).
+    if (render.lab) render.lab.enterVR();
+    else render.setVRMode(true);
+    panel = createVRPanel(app, () => session && session.end());
+    render.scene.add(panel.object);
+    // Second panneau (étape, fiche technique, diagnostic) à droite ; les manettes visent les deux.
+    infoPanel = createVRInfoPanel(app);
+    render.scene.add(infoPanel.object);
+    // Troisième panneau devant Steve : la console de l'équipement choisi et son clavier 3D.
+    vrConsole = createVRConsole(app);
+    render.scene.add(vrConsole.object);
+    controllers = initControllers(app, combinePanels([panel, infoPanel, vrConsole]), opened.rig);
+    app.xr.panels = { controls: panel, info: infoPanel, console: vrConsole }; // utile aux tests de bout en bout
+    refresh();
+  }
 
-  const button = doc.createElement('button');
-  button.type = 'button';
-  button.className = 'btn btn-primary xr-button';
-
-  wrapper.append(details, button);
-  container.append(wrapper);
-
-  const canRender = typeof app?.render?.startXR === 'function';
-
-  function render() {
-    const status = describeStatus(caps);
-    wrapper.dataset.state = status.state;
-    text.textContent = status.label;
-    summary.title = status.hint;
-    hint.textContent = status.hint;
-    list.textContent = '';
-    for (const row of capabilityRows(caps, app?.render?.getRenderingInfo?.() ?? null)) {
-      const dt = doc.createElement('dt');
-      dt.textContent = row.label;
-      const dd = doc.createElement('dd');
-      dd.textContent = row.value;
-      dd.dataset.ok = String(row.ok);
-      list.append(dt, dd);
+  function onEnd() {
+    session = null;
+    app.xr.session = null;
+    if (controllers) controllers.dispose();
+    controllers = null;
+    if (panel) {
+      render.scene.remove(panel.object);
+      panel.dispose();
+      panel = null;
     }
+    if (infoPanel) {
+      render.scene.remove(infoPanel.object);
+      infoPanel.dispose();
+      infoPanel = null;
+    }
+    if (vrConsole) { render.scene.remove(vrConsole.object); vrConsole.dispose(); vrConsole = null; }
+    if (render.lab && render.lab.inVR) render.lab.exitVR();
+    else render.setVRMode(false);
+    if (saved) {
+      render.camera.position.copy(saved.position);
+      render.camera.quaternion.copy(saved.quaternion);
+    }
+    render.controls.enabled = true;
+    render.controls.update();
+    render.resize();
+    refresh();
+  }
+
+  // Entrée et sortie passent par openVR (src/xr/gpuBridge.mjs) : la même logique pour les
+  // deux voies, toutes deux en WebGPU (directe, ou pont pour émulateur).
+  button.addEventListener('click', async () => {
     if (session) {
-      button.textContent = 'Quitter la VR';
-      button.disabled = false;
-    } else {
-      button.textContent = 'Entrer en VR';
-      button.disabled = status.state !== 'vr' || !canRender;
-      button.title = !canRender ? 'Scène 3D indisponible' : status.hint;
+      session.end();
+      return;
     }
-  }
-
-  async function enter() {
-    if (session) return;
+    if (!xr || !app.xr.supported) {
+      // Le panneau « Technologies » montre ce qui manque (WebXR, casque, WebGPU…) ; sinon, un message.
+      if (app.techPanel) app.techPanel.open();
+      else toast(t('xr.fallback'));
+      return;
+    }
     try {
-      session = await env.navigator.xr.requestSession('immersive-vr', sessionOptions(app.render.xrSessionFeatures?.()));
-      session.addEventListener('end', () => {
-        session = null;
-        // Sortie par le bouton, par le casque ou par l'émulateur : on démonte l'interface VR.
-        try {
-          hooks.onSessionEnd?.();
-        } catch (error) {
-          console.error('Interface VR non démontée :', error);
-        }
-        render();
-        // Le pôle render apprend la fin de session par un écouteur posé après celui-ci : on
-        // redessine une fois de plus, ensuite, pour que le détail n'affiche plus le rendu VR.
-        setTimeout(render, 0);
-      });
-      render();
-      await app.render.startXR(session);
-      render(); // le détail affiche maintenant le rendu choisi pour la VR
-      if (session) hooks.onSessionStart?.(session);
+      opened = await openVR(render, { onEnd: () => { opened = null; onEnd(); } });
+      session = opened.session;
+      app.xr.session = session;
+      app.xr.mode = opened.mode;
+      onStart();
+      toast(t('xr.mode.' + opened.mode));
     } catch (error) {
-      console.error('Session VR non ouverte :', error);
-      // Session ouverte mais affichage impossible : on la referme pour revenir proprement en 2D.
-      const opened = session;
       session = null;
-      opened?.end?.().catch?.(() => {});
-      render();
+      opened = null;
+      app.xr.session = null;
+      toast(error.key ? t(error.key) : t('xr.failed', { message: error.message }), { kind: 'error' });
+      refresh();
     }
-  }
-
-  async function exit() {
-    await session?.end();
-  }
-
-  button.addEventListener('click', () => (session ? exit() : enter()));
-
-  // L'émulateur peut brancher ou débrancher un casque après le chargement.
-  env.navigator?.xr?.addEventListener?.('devicechange', async () => {
-    caps = await detectCapabilities(env);
-    render();
   });
 
-  render();
-  return {
-    getCapabilities: () => ({ ...caps }),
-    getStatus: () => describeStatus(caps),
-    isPresenting: () => session !== null,
-    enter,
-    exit,
-  };
+  // Un casque branché ou un émulateur activé après le chargement de la page : on revérifie.
+  if (navigator.xr && navigator.xr.addEventListener) {
+    navigator.xr.addEventListener('devicechange', async () => {
+      app.xr.supported = await isVRSupported();
+      refresh();
+    });
+  }
+
+  onLangChange(refresh);
+  refresh();
+  return { button };
 }

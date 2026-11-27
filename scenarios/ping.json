@@ -1,217 +1,69 @@
 {
-  "schema": 1,
+  "format": 1,
   "id": "ping",
-  "title": "Ping : joindre un PC d'un autre réseau",
-  "protocol": "icmp",
-  "description": "ping envoie des requêtes d'écho ICMP et mesure le temps de réponse. PC 1 et PC 2 sont dans deux réseaux différents : chaque requête passe par le routeur, qui a besoin d'ARP pour connaître les adresses MAC de part et d'autre. Les durées sont ralenties pour être visibles.",
-  "params": {
-    "source": "pc1",
-    "target": "pc2",
-    "count": 2,
-    "interval": 7000,
-    "timeout": 10000
+  "title": { "fr": "Ping : ARP puis ICMP", "en": "Ping: ARP then ICMP" },
+  "summary": {
+    "fr": "PC1 vérifie qu'il peut joindre PC2 (même réseau) puis PC3 (autre réseau, à travers le routeur R1). Avant chaque premier échange, ARP doit trouver l'adresse MAC du prochain équipement.",
+    "en": "PC1 checks that it can reach PC2 (same network) and then PC3 (another network, through router R1). Before each first exchange, ARP has to find the MAC address of the next device."
   },
+  "objectives": {
+    "fr": [
+      "Voir pourquoi une requête ARP est diffusée à tous alors que la réponse ne l'est pas.",
+      "Observer le switch apprendre les adresses MAC puis cesser d'inonder ses ports.",
+      "Comprendre que, pour sortir de son réseau, PC1 cherche la MAC de la passerelle et non celle de PC3."
+    ],
+    "en": [
+      "See why an ARP request is broadcast to everyone while the reply is not.",
+      "Watch the switch learn MAC addresses and then stop flooding its ports.",
+      "Understand that, to leave its network, PC1 looks for the gateway's MAC, not PC3's."
+    ]
+  },
+  "protocols": ["arp", "icmp"],
   "devices": [
-    {
-      "id": "pc1",
-      "type": "host",
-      "label": "PC 1",
-      "model": "pc-1g",
-      "position": [
-        -9,
-        0,
-        0
-      ],
+    { "id": "pc1", "type": "host", "name": "PC1", "position": [-8, 0, -3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:10", "ip": "192.168.1.10", "prefix": 24 }],
+      "gateway": "192.168.1.1" },
+    { "id": "pc2", "type": "host", "name": "PC2", "position": [-8, 0, 3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:11", "ip": "192.168.1.11", "prefix": 24 }],
+      "gateway": "192.168.1.1" },
+    { "id": "sw1", "type": "switch", "name": "SW1", "position": [-4, 0, 0] },
+    { "id": "r1", "type": "router", "name": "R1", "position": [0, 0, 0],
       "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:01:10",
-          "ip": "192.168.1.10/24"
-        }
-      ],
-      "gateway": "192.168.1.1"
-    },
-    {
-      "id": "sw1",
-      "type": "switch",
-      "label": "Switch 1",
-      "model": "sw-24g",
-      "position": [
-        -4.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        }
-      ]
-    },
-    {
-      "id": "r1",
-      "type": "router",
-      "label": "Routeur",
-      "model": "rt-4g",
-      "position": [
-        0,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "g0",
-          "mac": "02:00:00:00:00:a0",
-          "ip": "192.168.1.1/24"
-        },
-        {
-          "name": "g1",
-          "mac": "02:00:00:00:00:a1",
-          "ip": "192.168.2.1/24"
-        }
-      ]
-    },
-    {
-      "id": "sw2",
-      "type": "switch",
-      "label": "Switch 2",
-      "model": "sw-24g",
-      "position": [
-        4.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        }
-      ]
-    },
-    {
-      "id": "pc2",
-      "type": "host",
-      "label": "PC 2",
-      "model": "pc-1g",
-      "position": [
-        9,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:02:20",
-          "ip": "192.168.2.20/24"
-        }
-      ],
-      "gateway": "192.168.2.1"
-    }
+        { "name": "g0/0", "mac": "02:00:00:00:01:01", "ip": "192.168.1.1", "prefix": 24 },
+        { "name": "g0/1", "mac": "02:00:00:00:02:01", "ip": "192.168.2.1", "prefix": 24 }
+      ] },
+    { "id": "sw2", "type": "switch", "name": "SW2", "position": [4, 0, 0] },
+    { "id": "pc3", "type": "host", "name": "PC3", "position": [8, 0, -3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:02:10", "ip": "192.168.2.10", "prefix": 24 }],
+      "gateway": "192.168.2.1" },
+    { "id": "pc4", "type": "host", "name": "PC4", "position": [8, 0, 3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:02:11", "ip": "192.168.2.11", "prefix": 24 }],
+      "gateway": "192.168.2.1" }
   ],
   "links": [
-    {
-      "id": "l1",
-      "a": "pc1:eth0",
-      "b": "sw1:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l2",
-      "a": "sw1:p2",
-      "b": "r1:g0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l3",
-      "a": "r1:g1",
-      "b": "sw2:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l4",
-      "a": "sw2:p2",
-      "b": "pc2:eth0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    }
+    { "id": "l1", "a": "pc1:eth0", "b": "sw1:p1" },
+    { "id": "l2", "a": "pc2:eth0", "b": "sw1:p2" },
+    { "id": "l3", "a": "sw1:p3", "b": "r1:g0/0" },
+    { "id": "l4", "a": "r1:g0/1", "b": "sw2:p1" },
+    { "id": "l5", "a": "sw2:p2", "b": "pc3:eth0" },
+    { "id": "l6", "a": "sw2:p3", "b": "pc4:eth0" }
   ],
   "steps": [
     {
-      "id": "icmp-start",
-      "title": "Lancement de ping",
-      "text": "PC 1 exécute « ping 192.168.2.20 » : il va envoyer deux requêtes d'écho ICMP à PC 2 et attendre chaque réponse."
+      "action": "ping", "from": "pc1", "to": "pc2",
+      "title": { "fr": "1. Ping dans le même réseau : PC1 → PC2", "en": "1. Ping inside one network: PC1 → PC2" },
+      "explanation": {
+        "fr": "PC2 (192.168.1.11) est dans le réseau de PC1 (192.168.1.0/24). PC1 doit d'abord découvrir l'adresse MAC de PC2 avec ARP ; ensuite seulement l'Echo Request ICMP peut partir.",
+        "en": "PC2 (192.168.1.11) is in PC1's network (192.168.1.0/24). PC1 first has to discover PC2's MAC address with ARP; only then can the ICMP Echo Request leave."
+      }
     },
     {
-      "id": "icmp-request-1",
-      "title": "Première requête d'écho",
-      "text": "PC 1 prépare la requête d'écho n°1 : IP source 192.168.1.10, IP destination 192.168.2.20, TTL 64."
-    },
-    {
-      "id": "route-gateway",
-      "title": "Destination dans un autre réseau",
-      "text": "PC 1 compare l'adresse de destination avec son réseau 192.168.1.0/24 : elle n'en fait pas partie. Le paquet doit donc passer par la passerelle par défaut, le routeur 192.168.1.1."
-    },
-    {
-      "id": "arp-request-pc1",
-      "title": "ARP pour la passerelle",
-      "text": "PC 1 ne connaît pas l'adresse MAC du routeur. La requête d'écho attend pendant que PC 1 diffuse une requête ARP : « Qui a 192.168.1.1 ? »."
-    },
-    {
-      "id": "arp-reply-r1",
-      "title": "Le routeur répond",
-      "text": "L'interface g0 du routeur porte 192.168.1.1 : elle répond directement à PC 1 avec son adresse MAC 02:00:00:00:00:a0."
-    },
-    {
-      "id": "arp-cache-update-pc1",
-      "title": "La requête d'écho part",
-      "text": "PC 1 enregistre la MAC du routeur dans son cache ARP. La requête d'écho part enfin, avec l'adresse MAC du routeur comme destination Ethernet et l'adresse IP de PC 2 comme destination IP."
-    },
-    {
-      "id": "router-forward-r1",
-      "title": "Le routeur fait suivre",
-      "text": "Le routeur reçoit le paquet sur g0. Sa table de routage indique que 192.168.2.0/24 est directement connecté à g1. Il décrémente le TTL (64 → 63) et prépare une nouvelle trame Ethernet pour ce réseau."
-    },
-    {
-      "id": "arp-request-r1",
-      "title": "ARP de l'autre côté",
-      "text": "Le routeur ne connaît pas encore la MAC de PC 2 : à son tour il diffuse une requête ARP sur le réseau 192.168.2.0/24."
-    },
-    {
-      "id": "arp-reply-pc2",
-      "title": "PC 2 répond au routeur",
-      "text": "PC 2 reconnaît son adresse et répond au routeur. Il retient au passage la MAC du routeur, qui s'est présenté dans sa requête."
-    },
-    {
-      "id": "icmp-reply-pc2",
-      "title": "Réponse d'écho",
-      "text": "PC 2 reçoit la requête d'écho et renvoie une réponse d'écho vers 192.168.1.10. Il connaît déjà la MAC de sa passerelle : aucune requête ARP n'est nécessaire."
-    },
-    {
-      "id": "icmp-reply-received-1",
-      "title": "Réponse reçue",
-      "text": "La réponse a traversé le routeur en sens inverse (TTL 64 → 63). PC 1 affiche « réponse de 192.168.2.20 » et le temps aller-retour."
-    },
-    {
-      "id": "icmp-request-2",
-      "title": "Deuxième requête",
-      "text": "Sept secondes plus tard, PC 1 envoie la requête n°2. Cette fois les caches ARP de PC 1, du routeur et de PC 2 sont remplis : le paquet part tout de suite, sans aucune diffusion. Le temps aller-retour est bien plus court."
-    },
-    {
-      "id": "icmp-reply-received-2",
-      "title": "Deuxième réponse",
-      "text": "La réponse n°2 arrive : son temps aller-retour ne compte plus que les trajets sur les câbles."
-    },
-    {
-      "id": "icmp-summary",
-      "title": "Bilan",
-      "text": "2 paquets envoyés, 2 reçus, 0 % de perte. La première requête a payé le coût des résolutions ARP ; les suivantes profitent des caches."
+      "action": "ping", "from": "pc1", "to": "pc3",
+      "title": { "fr": "2. Ping vers un autre réseau : PC1 → PC3", "en": "2. Ping to another network: PC1 → PC3" },
+      "explanation": {
+        "fr": "PC3 (192.168.2.10) n'est pas dans le réseau de PC1. PC1 confie donc le paquet à sa passerelle R1 : il cherche par ARP la MAC de R1, puis R1 cherche à son tour la MAC de PC3 de l'autre côté.",
+        "en": "PC3 (192.168.2.10) is outside PC1's network. PC1 therefore hands the packet to its gateway R1: it uses ARP to find R1's MAC, then R1 in turn looks for PC3's MAC on the other side."
+      }
     }
   ]
 }

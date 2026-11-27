@@ -1,92 +1,108 @@
-// Pôle sim : UDP. Un hôte envoie des datagrammes à un service UDP d'un serveur (par défaut le
-// port 514, journalisation syslog), puis un datagramme vers un port fermé.
-// UDP n'établit pas de connexion et n'accuse pas réception : l'émetteur n'apprend rien de ce qui
-// arrive, sauf l'erreur ICMP « port inaccessible » renvoyée par la pile du destinataire.
+// UDP — User Datagram Protocol : transport « sans connexion ».
+// L'émetteur envoie son datagramme sans rien établir avant et sans attendre d'accusé de
+// réception. Le numéro de port désigne l'application destinataire.
 //
-// Paramètres (scenario.params) :
-//   source      id de l'hôte émetteur
-//   target      id du serveur, ou targetIp
-//   port        port de destination (514 par défaut) ; le serveur doit le déclarer dans "services"
-//   count       nombre de datagrammes (3 par défaut)
-//   interval    ms simulées entre deux datagrammes (600 par défaut)
-//   closedPort  port fermé visé par un dernier datagramme (aucun si absent)
-//
-// Étapes standard : udp-start, udp-send[-<n>], udp-delivered[-<n>], udp-port-closed[-<eq>]
-// (pile), udp-icmp-received, udp-summary.
+// Simplifications pédagogiques : pas de somme de contrôle ; un port sans application
+// provoque un message ICMP « Port Unreachable », comme sur une vraie machine.
 
-import { describeHeaders } from '../protocol.mjs';
-import { primaryIp } from '../net.mjs';
-import { explainOnce, sendUdp } from '../stack.mjs';
+import { note } from '../events.mjs';
+import { BROADCAST_IP } from '../addr.mjs';
+import { targetIp } from './icmp.mjs';
 
-export const DEFAULTS = Object.freeze({ port: 514, count: 3, interval: 600 });
+const FIRST_EPHEMERAL_PORT = 49152;
 
-function settings(ctx) {
-  const { params } = ctx;
-  const positive = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);
-  return {
-    source: params.source,
-    target: params.target ?? null,
-    targetIp: params.targetIp ?? primaryIp(ctx.device(params.target)),
-    port: positive(params.port, DEFAULTS.port),
-    count: positive(params.count, DEFAULTS.count),
-    interval: positive(params.interval, DEFAULTS.interval),
-    closedPort: positive(params.closedPort, null),
-  };
+const texts = {
+  'udp.send': {
+    fr: '{name} envoie un datagramme UDP à {dst}, port {port}. Aucune connexion n\'est ouverte et aucun accusé de réception n\'est attendu.',
+    en: '{name} sends a UDP datagram to {dst}, port {port}. No connection is opened and no acknowledgement is expected.',
+  },
+  'udp.delivered': {
+    fr: '{name} : le datagramme est remis à l\'application qui écoute sur le port {port}. UDP ne renvoie rien : l\'émetteur ne saura pas s\'il est arrivé.',
+    en: '{name}: the datagram is handed to the application listening on port {port}. UDP sends nothing back: the sender will not know whether it arrived.',
+  },
+  'udp.portClosed': {
+    fr: '{name} : aucune application n\'écoute sur le port UDP {port}. Le datagramme est détruit.',
+    en: '{name}: no application listens on UDP port {port}. The datagram is discarded.',
+  },
+  'udp.ignored': {
+    fr: '{name} reçoit cette diffusion UDP (port {port}) mais n\'a aucune application concernée : il l\'ignore.',
+    en: '{name} receives this UDP broadcast (port {port}) but has no application for it: ignored.',
+  },
+};
+
+function receive(device, net, packet) {
+  const port = packet.udp.dstPort;
+  const handler = device.udpPorts.get(port);
+  if (handler) {
+    return handler(packet) || { accepted: true, notes: [note('udp.delivered', { name: device.name, port })] };
+  }
+  if (packet.ip.dst === BROADCAST_IP) {
+    return { accepted: false, notes: [note('udp.ignored', { name: device.name, port })] };
+  }
+  net.drop(device, packet, [note('udp.portClosed', { name: device.name, port })]);
+  const icmp = net.registry.get('icmp');
+  if (icmp) icmp.error(device, packet, 'port');
+  return { accepted: true, notes: [note('udp.portClosed', { name: device.name, port })] };
 }
 
-function finishIfDone(ctx, state) {
-  if (state.delivered + state.errors === state.expected) explainOnce(ctx, ['udp-summary']);
-}
+const udp = {
+  id: 'udp',
+  name: 'UDP',
+  layer: 'transport',
+  requires: ['arp', 'icmp'],
+  actions: ['udp'],
+  texts,
 
-export default {
-  name: 'udp',
-
-  start(ctx) {
-    const config = settings(ctx);
-    const state = { ...config, delivered: 0, errors: 0, expected: config.count + (config.closedPort ? 1 : 0) };
-    ctx.memory(config.source).udp = state;
-    explainOnce(ctx, ['udp-start']);
-    for (let sequence = 1; sequence <= config.count + (config.closedPort ? 1 : 0); sequence += 1) {
-      const closed = sequence > config.count;
-      ctx.schedule((sequence - 1) * config.interval, () => {
-        const step = explainOnce(ctx, closed ? ['udp-send-closed', 'udp-send'] : [`udp-send-${sequence}`, 'udp-send']);
-        sendUdp(ctx, config.source, {
-          protocol: 'udp',
-          type: 'datagram',
-          dst: config.targetIp,
-          dstPort: closed ? config.closedPort : config.port,
-          data: { sequence, message: closed ? 'datagramme vers un port fermé' : `mesure n°${sequence}` },
-        }, { step });
-      });
-    }
+  install(device, net) {
+    if (!device.sendIp) return;
+    device.udpPorts = new Map(); // port -> fonction de réception
+    device.udpNextPort = FIRST_EPHEMERAL_PORT;
+    device.on('ip:UDP', (packet) => receive(device, net, packet));
+    const service = device.def.services && device.def.services.udp;
+    for (const port of (service && service.listen) || []) udp.bind(device, port, () => undefined);
   },
 
-  onReceive(device, packet, ctx) {
-    if (packet.protocol === 'udp' && packet.type === 'datagram') {
-      // Côté serveur : le service reçoit le datagramme. Aucun accusé de réception n'est renvoyé.
-      const sequence = packet.data?.sequence;
-      explainOnce(ctx, [`udp-delivered-${sequence}`, 'udp-delivered']);
-      const state = ctx.memory(ctx.params.source).udp;
-      if (state) {
-        state.delivered += 1;
-        finishIfDone(ctx, state);
-      }
-      return;
-    }
-    if (packet.protocol === 'icmp' && packet.type === 'unreachable') {
-      const state = ctx.memory(device.id).udp;
-      if (!state) return;
-      state.errors += 1;
-      explainOnce(ctx, ['udp-icmp-received']);
-      finishIfDone(ctx, state);
-    }
+  /** Associe une application à un port. `handler(packet)` peut retourner { accepted, notes }. */
+  bind(device, port, handler) { device.udpPorts.set(port, handler); },
+  unbind(device, port) { device.udpPorts.delete(port); },
+
+  /** Port source temporaire, attribué dans l'ordre pour rester déterministe. */
+  ephemeralPort(device) { return device.udpNextPort++; },
+
+  /**
+   * Envoie un datagramme. `fields` : { dst, srcPort?, dstPort, data?, src? } et, pour un
+   * protocole applicatif, ses propres champs { protocol, label, explain, dns… }.
+   */
+  send(device, fields) {
+    const { srcPort, dstPort, data = '', ...rest } = fields;
+    const from = srcPort || udp.ephemeralPort(device);
+    return device.sendIp({
+      proto: 'UDP',
+      protocol: 'udp',
+      label: `UDP ${from} → ${dstPort}`,
+      explain: note('udp.send', { name: device.name, dst: fields.dst, port: dstPort }),
+      ...rest,
+      udp: { srcPort: from, dstPort, length: 8 + String(data).length },
+      data,
+    });
+  },
+
+  /** Action de scénario : { action: 'udp', from, to, port, data? }. */
+  start(net, step) {
+    const device = net.device(step.from);
+    const dst = targetIp(net, step.to);
+    if (!device || !device.sendIp || !dst) return false;
+    return udp.send(device, { dst, dstPort: step.port, data: step.data || 'Bonjour' });
   },
 
   describe(packet) {
-    const fields = describeHeaders(packet);
-    if (packet.protocol === 'udp' && packet.data) {
-      fields.push({ layer: 'Données', field: 'Contenu', value: String(packet.data.message ?? '') });
-    }
-    return fields;
+    if (!packet.udp) return [];
+    return [
+      { label: { fr: 'Port source', en: 'Source port' }, value: packet.udp.srcPort },
+      { label: { fr: 'Port destination', en: 'Destination port' }, value: packet.udp.dstPort },
+      { label: { fr: 'Longueur', en: 'Length' }, value: { fr: `${packet.udp.length} octets`, en: `${packet.udp.length} bytes` } },
+    ];
   },
 };
+
+export default udp;

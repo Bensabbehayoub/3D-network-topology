@@ -1,239 +1,194 @@
-// Pôle sim : DHCP. Un hôte sans adresse IP obtient sa configuration (adresse, masque,
-// passerelle, serveur DNS, durée du bail) d'un serveur DHCP du même réseau local, en quatre
-// messages diffusés : DISCOVER, OFFER, REQUEST, ACK (« DORA »). Client : port UDP 68 ;
-// serveur : port 67 (à déclarer dans "services"). Le serveur choisit la première adresse libre
-// de sa plage (champ "dhcp" du serveur), en évitant les adresses fixes du scénario.
-// Une fois configuré, le client peut vérifier sa configuration par un ping vers sa passerelle.
+// DHCP — Dynamic Host Configuration Protocol : un poste obtient automatiquement son
+// adresse IP, son masque, sa passerelle et son serveur DNS.
 //
-// Paramètres (scenario.params) :
-//   clients  ids des hôtes à configurer (ou client : un seul id)
-//   spacing  ms simulées entre le démarrage de deux clients (6000 par défaut)
-//   verify   true : ping vers la passerelle reçue, une fois configuré
+// Les quatre messages (« DORA ») circulent en UDP, ports 67 (serveur) et 68 (client) :
+//   Discover → Offer → Request → Ack
 //
-// Étapes standard (<eq> = id du client ou du serveur) : dhcp-start, dhcp-discover[-<eq>],
-// dhcp-offer[-<eq>], dhcp-request[-<eq>], dhcp-ack[-<eq>], dhcp-configured[-<eq>],
-// dhcp-verify[-<eq>], dhcp-verified[-<eq>], dhcp-pool-empty, dhcp-summary.
+// Simplifications pédagogiques :
+//   - les quatre messages sont diffusés (le client n'a pas encore d'adresse pour recevoir
+//     une réponse directe ; un vrai serveur peut aussi répondre en unicast) ;
+//   - un seul serveur, pas de relais DHCP, pas de renouvellement ni d'expiration du bail.
 
-import { describeHeaders } from '../protocol.mjs';
-import { addressedInterfaces, intToIp, ipToInt, maskOf } from '../net.mjs';
-import { configureDevice, explainOnce, LIMITED_BROADCAST, runtimeDevice, sendIp, sendUdp } from '../stack.mjs';
+import { note } from '../events.mjs';
+import { BROADCAST_IP, UNSPECIFIED_IP, ipToInt, intToIp, maskToString } from '../addr.mjs';
 
-export const CLIENT_PORT = 68;
-export const SERVER_PORT = 67;
-export const DEFAULTS = Object.freeze({ spacing: 6000, lease: 86400 });
+export const DHCP_SERVER_PORT = 67;
+export const DHCP_CLIENT_PORT = 68;
 
-const BOOTREQUEST = 'BOOTREQUEST';
-const BOOTREPLY = 'BOOTREPLY';
+const texts = {
+  'dhcp.discover': {
+    fr: 'Discover — {name} n\'a pas d\'adresse IP. Il diffuse à tout le réseau, depuis l\'adresse 0.0.0.0 : « Y a-t-il un serveur DHCP ? »',
+    en: 'Discover — {name} has no IP address. From address 0.0.0.0 it broadcasts to the whole network: "Is there a DHCP server?"',
+  },
+  'dhcp.offer': {
+    fr: 'Offer — {name} choisit une adresse libre dans sa réserve et la propose au client {mac} : {ip}.',
+    en: 'Offer — {name} picks a free address from its pool and offers it to client {mac}: {ip}.',
+  },
+  'dhcp.request': {
+    fr: 'Request — {name} accepte l\'offre et le fait savoir à tous : « Je demande {ip} au serveur {server}. » (Diffusé, pour que d\'éventuels autres serveurs retirent leur offre.)',
+    en: 'Request — {name} accepts the offer and tells everyone: "I request {ip} from server {server}." (Broadcast, so any other server withdraws its offer.)',
+  },
+  'dhcp.ack': {
+    fr: 'Ack — {name} confirme le bail : {ip} est attribuée à {mac} pour {lease} secondes, avec le masque, la passerelle et le DNS.',
+    en: 'Ack — {name} confirms the lease: {ip} is assigned to {mac} for {lease} seconds, along with mask, gateway and DNS.',
+  },
+  'dhcp.bound': {
+    fr: '{name} est configuré : adresse {ip}/{prefix}, passerelle {gateway}, DNS {dns}. Il peut maintenant communiquer en IP.',
+    en: '{name} is configured: address {ip}/{prefix}, gateway {gateway}, DNS {dns}. It can now communicate over IP.',
+  },
+  'dhcp.notMine': {
+    fr: '{name} reçoit ce message DHCP diffusé, mais il concerne un autre poste : il l\'ignore.',
+    en: '{name} receives this broadcast DHCP message, but it concerns another machine: ignored.',
+  },
+  'dhcp.poolEmpty': {
+    fr: '{name} n\'a plus d\'adresse libre dans sa réserve : il ne répond pas.',
+    en: '{name} has no free address left in its pool: it does not answer.',
+  },
+};
 
-/** Adresses fixes déjà utilisées dans le scénario (à ne jamais distribuer). */
-function staticAddresses(ctx) {
-  const used = new Set();
-  for (const device of ctx.scenario.devices) for (const itf of addressedInterfaces(device)) used.add(itf.ip);
-  return used;
-}
-
-function serverMemory(ctx, serverId) {
-  const memory = ctx.memory(serverId);
-  memory.dhcpServer ??= { leases: new Map(), offers: new Map() };
-  return memory.dhcpServer;
-}
-
-/** Première adresse libre de la plage, ou celle déjà proposée / louée à ce client. */
-export function chooseAddress(config, { leases, offers }, used, mac) {
-  if (leases.has(mac)) return leases.get(mac);
-  if (offers.has(mac)) return offers.get(mac);
-  const taken = new Set([...leases.values(), ...offers.values(), ...used]);
-  for (let value = ipToInt(config.start); value <= ipToInt(config.end); value += 1) {
-    const candidate = intToIp(value);
-    if (!taken.has(candidate)) return candidate;
+/** Première adresse libre de la plage [start, end], ou l'adresse déjà promise à ce client. */
+function allocate(device, service, mac) {
+  if (device.dhcpLeases.has(mac)) return device.dhcpLeases.get(mac);
+  const taken = new Set(device.dhcpLeases.values());
+  for (let value = ipToInt(service.start); value <= ipToInt(service.end); value++) {
+    const ip = intToIp(value);
+    if (!taken.has(ip)) return ip;
   }
   return null;
 }
 
-function clientIds(params) {
-  if (Array.isArray(params.clients)) return params.clients;
-  return params.client ? [params.client] : [];
-}
-
-function clientState(ctx, deviceId) {
-  return ctx.memory(deviceId).dhcpClient ?? null;
-}
-
-function reply(ctx, server, request, type, offered, step) {
-  const config = server.dhcp;
-  const own = addressedInterfaces(server)[0];
-  sendUdp(ctx, server.id, {
+function broadcast(udp, device, label, dhcp, explain, srcPort, dstPort) {
+  return udp.send(device, {
+    dst: BROADCAST_IP,
+    src: device.primary().ip || UNSPECIFIED_IP,
+    srcPort,
+    dstPort,
     protocol: 'dhcp',
-    type,
-    dst: LIMITED_BROADCAST, // drapeau de diffusion : le client n'a pas encore d'adresse
-    srcPort: SERVER_PORT,
-    dstPort: CLIENT_PORT,
-    src: own.ip,
-    data: {
-      op: BOOTREPLY,
-      xid: request.data.xid,
-      chaddr: request.data.chaddr,
-      ciaddr: '0.0.0.0',
-      yiaddr: offered,
-      siaddr: own.ip,
-      options: {
-        messageType: type.toUpperCase(),
-        serverId: own.ip,
-        subnetMask: intToIp(maskOf(config.prefix)),
-        router: config.gateway ?? null,
-        dns: config.dns ?? null,
-        leaseTime: config.lease ?? DEFAULTS.lease,
-      },
-    },
-  }, { step });
-}
-
-function serverReceive(ctx, server, packet) {
-  const data = packet.data ?? {};
-  const memory = serverMemory(ctx, server.id);
-  const mac = data.chaddr;
-  if (packet.type === 'discover') {
-    const offered = chooseAddress(server.dhcp, memory, staticAddresses(ctx), mac);
-    if (!offered) {
-      const step = explainOnce(ctx, ['dhcp-pool-empty']);
-      ctx.drop(server.id, packet, 'plage d\'adresses DHCP épuisée', { step });
-      return;
-    }
-    memory.offers.set(mac, offered);
-    reply(ctx, server, packet, 'offer', offered, explainOnce(ctx, [`dhcp-offer-${server.id}`, 'dhcp-offer']));
-    return;
-  }
-  if (packet.type === 'request') {
-    const own = addressedInterfaces(server)[0];
-    if (data.options?.serverId !== own.ip) {
-      memory.offers.delete(mac); // le client a choisi un autre serveur
-      return;
-    }
-    const offered = memory.offers.get(mac) ?? memory.leases.get(mac);
-    if (!offered || offered !== data.options?.requestedIp) return;
-    memory.offers.delete(mac);
-    memory.leases.set(mac, offered);
-    reply(ctx, server, packet, 'ack', offered, explainOnce(ctx, [`dhcp-ack-${server.id}`, 'dhcp-ack']));
-  }
-}
-
-function clientReceive(ctx, client, packet) {
-  const state = clientState(ctx, client.id);
-  const data = packet.data ?? {};
-  if (!state || data.xid !== state.xid || data.chaddr !== state.mac) return; // pour un autre client
-  if (packet.type === 'offer' && state.phase === 'discovering') {
-    state.phase = 'requesting';
-    state.offer = { ip: data.yiaddr, serverId: data.options.serverId };
-    const step = explainOnce(ctx, [`dhcp-request-${client.id}`, 'dhcp-request']);
-    sendUdp(ctx, client.id, {
-      protocol: 'dhcp',
-      type: 'request',
-      dst: LIMITED_BROADCAST,
-      srcPort: CLIENT_PORT,
-      dstPort: SERVER_PORT,
-      src: '0.0.0.0',
-      data: { op: BOOTREQUEST, xid: state.xid, chaddr: state.mac, ciaddr: '0.0.0.0', yiaddr: '0.0.0.0', siaddr: '0.0.0.0',
-        options: { messageType: 'REQUEST', requestedIp: data.yiaddr, serverId: data.options.serverId } },
-    }, { step });
-    return;
-  }
-  if (packet.type === 'ack' && state.phase === 'requesting') {
-    state.phase = 'bound';
-    const length = prefixOfMask(data.options.subnetMask);
-    state.lease = { ip: data.yiaddr, prefix: length, gateway: data.options.router, dns: data.options.dns, leaseTime: data.options.leaseTime };
-    configureDevice(ctx, client.id, {
-      interface: state.interface,
-      ip: `${data.yiaddr}/${length}`,
-      gateway: data.options.router ?? undefined,
-      dns: data.options.dns ?? undefined,
-    });
-    explainOnce(ctx, [`dhcp-configured-${client.id}`, 'dhcp-configured']);
-    if (ctx.params.verify && data.options.router) {
-      ctx.schedule(500, () => {
-        const step = explainOnce(ctx, [`dhcp-verify-${client.id}`, 'dhcp-verify']);
-        sendIp(ctx, client.id, { protocol: 'icmp', type: 'echo-request', ip: { dst: data.options.router }, data: { identifier: 1, sequence: 1 } }, { step });
-      });
-    } else {
-      finish(ctx);
-    }
-  }
-}
-
-function finish(ctx) {
-  const ids = clientIds(ctx.params);
-  const done = ids.every((id) => {
-    const state = clientState(ctx, id);
-    return state && (state.phase === 'verified' || (state.phase === 'bound' && !ctx.params.verify));
+    label,
+    dhcp,
+    explain,
   });
-  if (done) explainOnce(ctx, ['dhcp-summary']);
 }
 
-/** Longueur de préfixe d'un masque : '255.255.255.0' → 24. */
-export function prefixOfMask(mask) {
-  const value = ipToInt(mask);
-  let length = 0;
-  while (length < 32 && (value & (0x80000000 >>> length)) !== 0) length += 1;
-  return length;
+/** Côté serveur : traite Discover et Request. */
+function serve(udp, device, service, packet) {
+  const { dhcp } = packet;
+  const me = device.primary().ip;
+  const offer = (type, ip) => ({
+    type, xid: dhcp.xid, clientMac: dhcp.clientMac, yourIp: ip, serverId: me,
+    prefix: service.prefix, mask: maskToString(service.prefix),
+    gateway: service.gateway || null, dns: service.dns || null, lease: service.lease || 3600,
+  });
+  if (dhcp.type === 'DISCOVER') {
+    const ip = allocate(device, service, dhcp.clientMac);
+    if (!ip) return { accepted: true, notes: [note('dhcp.poolEmpty', { name: device.name })] };
+    device.dhcpLeases.set(dhcp.clientMac, ip); // adresse réservée le temps de l'échange
+    broadcast(udp, device, 'DHCP Offer', offer('OFFER', ip),
+      note('dhcp.offer', { name: device.name, mac: dhcp.clientMac, ip }), DHCP_SERVER_PORT, DHCP_CLIENT_PORT);
+    return { accepted: true, notes: [] };
+  }
+  if (dhcp.type === 'REQUEST' && dhcp.serverId === me) {
+    const ip = dhcp.requestedIp;
+    device.dhcpLeases.set(dhcp.clientMac, ip);
+    device.net.update(device, 'dhcp');
+    broadcast(udp, device, 'DHCP Ack', offer('ACK', ip),
+      note('dhcp.ack', { name: device.name, mac: dhcp.clientMac, ip, lease: service.lease || 3600 }), DHCP_SERVER_PORT, DHCP_CLIENT_PORT);
+    return { accepted: true, notes: [] };
+  }
+  return { accepted: false, notes: [note('dhcp.notMine', { name: device.name })] };
+}
+
+/** Côté client : traite Offer et Ack. */
+function client(udp, device, packet) {
+  const { dhcp } = packet;
+  const session = device.dhcpClient;
+  if (!session || dhcp.xid !== session.xid || dhcp.clientMac !== device.primary().mac) {
+    return { accepted: false, notes: [note('dhcp.notMine', { name: device.name })] };
+  }
+  if (dhcp.type === 'OFFER' && session.state === 'SELECTING') {
+    session.state = 'REQUESTING';
+    broadcast(udp, device, 'DHCP Request',
+      { type: 'REQUEST', xid: session.xid, clientMac: dhcp.clientMac, requestedIp: dhcp.yourIp, serverId: dhcp.serverId },
+      note('dhcp.request', { name: device.name, ip: dhcp.yourIp, server: dhcp.serverId }), DHCP_CLIENT_PORT, DHCP_SERVER_PORT);
+    return { accepted: true, notes: [] };
+  }
+  if (dhcp.type === 'ACK' && session.state === 'REQUESTING') {
+    session.state = 'BOUND';
+    const iface = device.primary();
+    iface.ip = dhcp.yourIp;
+    iface.prefix = dhcp.prefix;
+    device.gateway = dhcp.gateway;
+    device.dnsServer = dhcp.dns;
+    device.net.update(device, 'ip');
+    return {
+      accepted: true,
+      notes: [note('dhcp.bound', { name: device.name, ip: iface.ip, prefix: iface.prefix, gateway: dhcp.gateway || '—', dns: dhcp.dns || '—' })],
+    };
+  }
+  return { accepted: false, notes: [note('dhcp.notMine', { name: device.name })] };
 }
 
 export default {
-  name: 'dhcp',
+  id: 'dhcp',
+  name: 'DHCP',
+  layer: 'application',
+  requires: ['udp'],
+  actions: ['dhcp'],
+  texts,
 
-  start(ctx) {
-    const spacing = Number.isFinite(ctx.params.spacing) && ctx.params.spacing > 0 ? ctx.params.spacing : DEFAULTS.spacing;
-    explainOnce(ctx, ['dhcp-start']);
-    clientIds(ctx.params).forEach((id, index) => {
-      ctx.schedule(index * spacing, () => {
-        const client = ctx.device(id);
-        const itf = client.interfaces.find((candidate) => candidate.mac);
-        const state = { xid: 0x3c00 + index, mac: itf.mac, interface: itf.name, phase: 'discovering', offer: null, lease: null };
-        ctx.memory(id).dhcpClient = state;
-        const step = explainOnce(ctx, [`dhcp-discover-${id}`, 'dhcp-discover']);
-        sendUdp(ctx, id, {
-          protocol: 'dhcp',
-          type: 'discover',
-          dst: LIMITED_BROADCAST,
-          srcPort: CLIENT_PORT,
-          dstPort: SERVER_PORT,
-          src: '0.0.0.0',
-          data: { op: BOOTREQUEST, xid: state.xid, chaddr: state.mac, ciaddr: '0.0.0.0', yiaddr: '0.0.0.0', siaddr: '0.0.0.0',
-            options: { messageType: 'DISCOVER' } },
-        }, { interface: itf.name, step });
-      });
-    });
+  install(device, net) {
+    if (!device.sendIp) return;
+    const udp = net.registry.get('udp');
+    const service = device.def.services && device.def.services.dhcp;
+    if (service) {
+      device.dhcpLeases = new Map(); // MAC du client -> adresse attribuée
+      udp.bind(device, DHCP_SERVER_PORT, (packet) => serve(udp, device, service, packet));
+    } else if (!device.forwarding) {
+      device.dhcpClient = null;
+      udp.bind(device, DHCP_CLIENT_PORT, (packet) => client(udp, device, packet));
+    }
   },
 
-  onReceive(device, packet, ctx) {
-    if (packet.protocol === 'dhcp') {
-      if (device.dhcp && (packet.type === 'discover' || packet.type === 'request')) serverReceive(ctx, device, packet);
-      else if (packet.type === 'offer' || packet.type === 'ack') clientReceive(ctx, runtimeDevice(ctx, device), packet);
-      return;
-    }
-    if (packet.protocol === 'icmp' && packet.type === 'echo-reply') {
-      const state = clientState(ctx, device.id);
-      if (state?.phase !== 'bound') return;
-      state.phase = 'verified';
-      explainOnce(ctx, [`dhcp-verified-${device.id}`, 'dhcp-verified']);
-      finish(ctx);
-    }
+  /** Action de scénario : { action: 'dhcp', from }. */
+  start(net, step) {
+    const device = net.device(step.from);
+    if (!device || !device.sendIp) return false;
+    const udp = net.registry.get('udp');
+    const mac = device.primary().mac;
+    // Identifiant de transaction dérivé de la MAC : stable d'une lecture à l'autre.
+    const xid = '0x' + mac.replace(/:/g, '').slice(-8).toLowerCase();
+    device.dhcpClient = { state: 'SELECTING', xid };
+    return broadcast(udp, device, 'DHCP Discover', { type: 'DISCOVER', xid, clientMac: mac },
+      note('dhcp.discover', { name: device.name }), DHCP_CLIENT_PORT, DHCP_SERVER_PORT);
   },
 
   describe(packet) {
-    const data = packet.data ?? {};
-    const options = data.options ?? {};
-    const fields = [
-      ...describeHeaders(packet),
-      { layer: 'DHCP', field: 'Message', value: String(options.messageType ?? packet.type).toUpperCase() },
-      { layer: 'DHCP', field: 'Transaction (xid)', value: `0x${Number(data.xid ?? 0).toString(16)}` },
-      { layer: 'DHCP', field: 'MAC du client', value: String(data.chaddr ?? '') },
+    if (!packet.dhcp) return [];
+    const { dhcp } = packet;
+    const rows = [
+      { label: { fr: 'Message', en: 'Message' }, value: 'DHCP ' + dhcp.type },
+      { label: { fr: 'Transaction', en: 'Transaction ID' }, value: dhcp.xid },
+      { label: { fr: 'MAC du client', en: 'Client MAC' }, value: dhcp.clientMac },
     ];
-    if (data.yiaddr && data.yiaddr !== '0.0.0.0') fields.push({ layer: 'DHCP', field: 'Adresse proposée', value: data.yiaddr });
-    if (options.requestedIp) fields.push({ layer: 'DHCP', field: 'Adresse demandée', value: options.requestedIp });
-    if (options.serverId) fields.push({ layer: 'DHCP', field: 'Serveur', value: options.serverId });
-    if (options.subnetMask) fields.push({ layer: 'DHCP', field: 'Masque', value: options.subnetMask });
-    if (options.router) fields.push({ layer: 'DHCP', field: 'Passerelle', value: options.router });
-    if (options.dns) fields.push({ layer: 'DHCP', field: 'Serveur DNS', value: options.dns });
-    if (options.leaseTime) fields.push({ layer: 'DHCP', field: 'Durée du bail', value: `${options.leaseTime} s` });
-    return fields;
+    if (dhcp.requestedIp) rows.push({ label: { fr: 'Adresse demandée', en: 'Requested address' }, value: dhcp.requestedIp });
+    if (dhcp.yourIp) {
+      rows.push({ label: { fr: 'Adresse proposée', en: 'Offered address' }, value: dhcp.yourIp });
+      rows.push({ label: { fr: 'Masque', en: 'Subnet mask' }, value: dhcp.mask });
+      rows.push({ label: { fr: 'Passerelle', en: 'Gateway' }, value: dhcp.gateway || '—' });
+      rows.push({ label: { fr: 'Serveur DNS', en: 'DNS server' }, value: dhcp.dns || '—' });
+      rows.push({ label: { fr: 'Durée du bail', en: 'Lease time' }, value: `${dhcp.lease} s` });
+    }
+    if (dhcp.serverId) rows.push({ label: { fr: 'Serveur DHCP', en: 'DHCP server' }, value: dhcp.serverId });
+    return rows;
+  },
+
+  table(device) {
+    if (!device.dhcpLeases) return null;
+    return {
+      id: 'dhcp',
+      title: { fr: 'Baux DHCP', en: 'DHCP leases' },
+      columns: [{ fr: 'MAC du client', en: 'Client MAC' }, { fr: 'Adresse', en: 'Address' }],
+      rows: [...device.dhcpLeases.entries()],
+    };
   },
 };

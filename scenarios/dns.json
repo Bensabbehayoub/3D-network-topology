@@ -1,257 +1,64 @@
 {
-  "schema": 1,
+  "format": 1,
   "id": "dns",
-  "title": "DNS : traduire un nom en adresse IP",
-  "protocol": "dns",
-  "description": "Les programmes utilisent des noms (www.ecole.test), le réseau des adresses IP. PC 1 demande à son serveur DNS l'adresse de www.ecole.test, puis le même nom une seconde fois (réponse en cache), puis un nom qui n'existe pas. Les noms en .test sont réservés aux essais.",
-  "params": {
-    "client": "pc1",
-    "names": [
-      "www.ecole.test",
-      "www.ecole.test",
-      "inconnu.ecole.test"
-    ],
-    "interval": 7000
+  "title": { "fr": "DNS : du nom à l'adresse IP", "en": "DNS: from a name to an IP address" },
+  "summary": {
+    "fr": "PC1 demande à son serveur DNS l'adresse de www.supcom.tn, puis celle d'un nom qui n'existe pas, puis repose la première question : cette fois son cache répond.",
+    "en": "PC1 asks its DNS server for the address of www.supcom.tn, then for a name that does not exist, then asks the first question again: this time its cache answers."
   },
+  "objectives": {
+    "fr": [
+      "Voir que la question et la réponse DNS voyagent dans des datagrammes UDP (port 53).",
+      "Retrouver dans la réponse le même identifiant que dans la question.",
+      "Comprendre l'intérêt du cache : la troisième demande ne produit aucun trafic."
+    ],
+    "en": [
+      "See that the DNS query and response travel in UDP datagrams (port 53).",
+      "Find in the response the same identifier as in the query.",
+      "Understand why caching matters: the third lookup produces no traffic."
+    ]
+  },
+  "protocols": ["arp", "icmp", "udp", "dns"],
   "devices": [
-    {
-      "id": "pc1",
-      "type": "host",
-      "label": "PC 1",
-      "model": "pc-1g",
-      "position": [
-        -9,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:01:10",
-          "ip": "192.168.1.10/24"
-        }
-      ],
-      "gateway": "192.168.1.1",
-      "dns": "192.168.2.53"
-    },
-    {
-      "id": "sw1",
-      "type": "switch",
-      "label": "Switch 1",
-      "model": "sw-24g",
-      "position": [
-        -4.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        }
-      ]
-    },
-    {
-      "id": "r1",
-      "type": "router",
-      "label": "Routeur",
-      "model": "rt-4g",
-      "position": [
-        0,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "g0",
-          "mac": "02:00:00:00:00:a0",
-          "ip": "192.168.1.1/24"
-        },
-        {
-          "name": "g1",
-          "mac": "02:00:00:00:00:a1",
-          "ip": "192.168.2.1/24"
-        }
-      ]
-    },
-    {
-      "id": "sw2",
-      "type": "switch",
-      "label": "Switch 2",
-      "model": "sw-24g",
-      "position": [
-        4.5,
-        0,
-        0
-      ],
-      "interfaces": [
-        {
-          "name": "p1"
-        },
-        {
-          "name": "p2"
-        },
-        {
-          "name": "p3"
-        }
-      ]
-    },
-    {
-      "id": "dns1",
-      "type": "server",
-      "label": "Serveur DNS",
-      "model": "srv-1g",
-      "position": [
-        9,
-        0,
-        -6
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:02:53",
-          "ip": "192.168.2.53/24"
-        }
-      ],
-      "gateway": "192.168.2.1",
-      "services": [
-        {
-          "name": "dns",
-          "transport": "udp",
-          "port": 53
-        }
-      ],
-      "records": [
-        {
-          "name": "www.ecole.test",
-          "type": "A",
-          "value": "192.168.2.80",
-          "ttl": 300
-        },
-        {
-          "name": "intranet.ecole.test",
-          "type": "A",
-          "value": "192.168.2.80",
-          "ttl": 300
-        }
-      ]
-    },
-    {
-      "id": "web1",
-      "type": "server",
-      "label": "Serveur web",
-      "model": "srv-1g",
-      "position": [
-        10.5,
-        0,
-        4.5
-      ],
-      "interfaces": [
-        {
-          "name": "eth0",
-          "mac": "02:00:00:00:02:80",
-          "ip": "192.168.2.80/24"
-        }
-      ],
-      "gateway": "192.168.2.1",
-      "services": [
-        {
-          "name": "http",
-          "transport": "tcp",
-          "port": 80
-        }
-      ]
-    }
+    { "id": "pc1", "type": "host", "name": "PC1", "position": [-6, 0, 0],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:10", "ip": "192.168.1.10", "prefix": 24 }],
+      "dns": "192.168.1.53" },
+    { "id": "sw1", "type": "switch", "name": "SW1", "position": [0, 0, 0] },
+    { "id": "dns1", "type": "server", "name": "DNS1", "position": [6, 0, -3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:53", "ip": "192.168.1.53", "prefix": 24 }],
+      "services": { "dns": { "records": { "www.supcom.tn": "192.168.1.80", "mail.supcom.tn": "192.168.1.25" } } } },
+    { "id": "web1", "type": "server", "name": "WEB1", "position": [6, 0, 3],
+      "interfaces": [{ "name": "eth0", "mac": "02:00:00:00:01:80", "ip": "192.168.1.80", "prefix": 24 }] }
   ],
   "links": [
-    {
-      "id": "l1",
-      "a": "pc1:eth0",
-      "b": "sw1:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l2",
-      "a": "sw1:p2",
-      "b": "r1:g0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l3",
-      "a": "r1:g1",
-      "b": "sw2:p1",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l4",
-      "a": "sw2:p2",
-      "b": "dns1:eth0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    },
-    {
-      "id": "l5",
-      "a": "sw2:p3",
-      "b": "web1:eth0",
-      "bandwidth": 1000,
-      "cable": "cuivre-cat6"
-    }
+    { "id": "l1", "a": "pc1:eth0", "b": "sw1:p1" },
+    { "id": "l2", "a": "sw1:p2", "b": "dns1:eth0" },
+    { "id": "l3", "a": "sw1:p3", "b": "web1:eth0" }
   ],
   "steps": [
     {
-      "id": "dns-start",
-      "title": "Un nom à traduire",
-      "text": "Un navigateur de PC 1 doit joindre www.ecole.test. Avant d'envoyer quoi que ce soit au site, il lui faut son adresse IP : PC 1 la demande au serveur DNS configuré, 192.168.2.53."
+      "action": "dns", "from": "pc1", "name": "www.supcom.tn",
+      "title": { "fr": "1. Résoudre www.supcom.tn", "en": "1. Resolve www.supcom.tn" },
+      "explanation": {
+        "fr": "PC1 connaît l'adresse de son serveur DNS (192.168.1.53) mais pas celle de www.supcom.tn. Il lui envoie une question de type A dans un datagramme UDP.",
+        "en": "PC1 knows the address of its DNS server (192.168.1.53) but not that of www.supcom.tn. It sends it a type A query in a UDP datagram."
+      }
     },
     {
-      "id": "dns-query-1",
-      "title": "Requête DNS",
-      "text": "PC 1 envoie une requête DNS : « adresse IPv4 (enregistrement A) de www.ecole.test ? ». C'est un datagramme UDP, du port 49152 de PC 1 vers le port 53 du serveur, avec un identifiant pour reconnaître la réponse."
+      "action": "dns", "from": "pc1", "name": "inconnu.supcom.tn",
+      "title": { "fr": "2. Un nom qui n'existe pas", "en": "2. A name that does not exist" },
+      "explanation": {
+        "fr": "Le serveur n'a aucun enregistrement pour ce nom : il répond quand même, avec le code d'erreur NXDOMAIN.",
+        "en": "The server has no record for this name: it still answers, with the NXDOMAIN error code."
+      }
     },
     {
-      "id": "route-gateway",
-      "title": "Par la passerelle",
-      "text": "Le serveur DNS est dans un autre réseau : la requête passe par le routeur, après les résolutions ARP nécessaires."
-    },
-    {
-      "id": "dns-answer",
-      "title": "Le serveur répond",
-      "text": "Le serveur DNS trouve l'enregistrement « www.ecole.test A 192.168.2.80 » et répond depuis son port 53 vers le port 49152 de PC 1, avec le même identifiant et une durée de validité (TTL) de 300 s."
-    },
-    {
-      "id": "dns-response-1",
-      "title": "Nom traduit",
-      "text": "PC 1 reçoit la réponse : www.ecole.test = 192.168.2.80. Il la garde en cache pendant 300 s et peut maintenant contacter le serveur web."
-    },
-    {
-      "id": "dns-cache-hit-2",
-      "title": "Réponse en cache",
-      "text": "Le navigateur redemande www.ecole.test. La réponse est encore valide dans le cache de PC 1 : aucun paquet n'est envoyé, la traduction est immédiate."
-    },
-    {
-      "id": "dns-query-3",
-      "title": "Un nom inconnu",
-      "text": "PC 1 demande maintenant inconnu.ecole.test : ce nom n'est pas dans son cache, une nouvelle requête part."
-    },
-    {
-      "id": "dns-answer-nxdomain",
-      "title": "NXDOMAIN",
-      "text": "Le serveur n'a aucun enregistrement pour ce nom : il répond avec le code NXDOMAIN (« ce domaine n'existe pas »)."
-    },
-    {
-      "id": "dns-nxdomain-3",
-      "title": "Échec de la traduction",
-      "text": "PC 1 reçoit NXDOMAIN : le navigateur affiche une erreur « adresse introuvable » sans jamais contacter de serveur web."
-    },
-    {
-      "id": "dns-summary",
-      "title": "Bilan",
-      "text": "3 demandes : 1 réponse du serveur, 1 réponse du cache, 1 nom inexistant. DNS utilise UDP : une question et une réponse courtes suffisent."
+      "action": "dns", "from": "pc1", "name": "www.supcom.tn",
+      "title": { "fr": "3. La même question, une seconde fois", "en": "3. The same question, a second time" },
+      "explanation": {
+        "fr": "PC1 a gardé la première réponse dans son cache DNS. Aucun paquet ne circule : la réponse est immédiate.",
+        "en": "PC1 kept the first answer in its DNS cache. No packet travels: the answer is immediate."
+      }
     }
   ]
 }

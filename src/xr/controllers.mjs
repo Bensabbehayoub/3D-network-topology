@@ -1,177 +1,179 @@
-// Pôle xr : manettes de la session VR.
-//
-// À chaque image, pour chaque source d'entrée de la session (XRSession.inputSources), on lit
-// dans le XRFrame la pose de son espace de visée (targetRaySpace) exprimée dans l'espace de
-// référence : c'est le rayon de la manette. Ce rayon est comparé aux panneaux VR (calcul local)
-// et aux équipements (lancer de rayon du pôle render : app.render.pickDeviceHit).
-//
-// Retour visuel : un trait part de la manette et s'arrête sur la cible, une pastille marque le
-// point visé, le trait change de couleur sur une cible, l'équipement visé s'éclaire et le bouton
-// visé est encadré. Gâchette (évènement « select » de la session) : bouton du panneau exécuté,
-// ou équipement sélectionné par app.ui.select(id), qui met à jour la fiche en 2D comme en VR.
+// Manettes VR : un rayon sort de chaque manette ; la gâchette (« select ») actionne le
+// bouton du panneau visé ou sélectionne l'équipement ou le paquet visé.
+// La sélection réutilise pick() de l'interface (src/ui/selection.mjs) : la souris, le doigt
+// et les manettes partagent donc exactement la même logique.
 
-import * as THREE from '../../vendor/three/build/three.webgpu.js';
-import { RAY_LENGTH, rayFromPose, resolveTarget } from './panelLayout.mjs';
+import * as THREE from 'three';
+import { pick } from '../ui/selection.mjs';
 
-const IDLE_COLOR = 0x9fb0c0;
-const TARGET_COLOR = 0xffd166;
-/** Tolérance de visée, en unités de la topologie : passer à cette distance d'un équipement suffit. */
-export const AIM_TOLERANCE = 0.7;
+const RAY_LENGTH = 6;
 
 /**
- * Décide quoi faire d'une cible quand la gâchette est pressée (fonction pure).
- * @param {ReturnType<typeof resolveTarget>} target
- * @returns {{ type: 'press', index: number, u: number, v: number } | { type: 'select', id: string } | null}
+ * `rig` fournit getController(i) : renderer.xr (voie « native ») ou les
+ * manettes du pont WebGPU (src/xr/gpuBridge.mjs).
  */
-export function selectAction(target) {
-  if (!target) return null;
-  if (target.kind === 'panel') return { type: 'press', index: target.index, u: target.u, v: target.v };
-  return { type: 'select', id: target.id };
-}
+export function initControllers(app, panel, rig = app.render.renderer.xr) {
+  const { render } = app;
+  const xr = rig;
+  const presenting = () => render.isPresenting();
+  const raycaster = new THREE.Raycaster();
+  raycaster.far = 30;
+  const rotation = new THREE.Matrix4();
 
-/**
- * Équipement à éclairer au survol : jamais celui qui est déjà sélectionné (il a sa surbrillance).
- * @returns {{ restore: Array<{ id: string, mode: string }>, light: string | null }}
- */
-export function hoverChange(previousId, nextId, selectedId) {
-  if (previousId === nextId) return { restore: [], light: null };
-  const restore = previousId ? [{ id: previousId, mode: previousId === selectedId ? 'selected' : 'normal' }] : [];
-  return { restore, light: nextId && nextId !== selectedId ? nextId : null };
-}
+  /** Oriente le rayon selon la manette : origine = sa position, direction = son axe -Z. */
+  function aim(controller) {
+    rotation.identity().extractRotation(controller.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(rotation);
+  }
 
-/**
- * @param {object} options
- * @param {object} options.app objet partagé (app.render, app.ui)
- * @param {XRSession} options.session session immersive ouverte
- * @param {THREE.Object3D} options.parent groupe où ajouter les rayons (repère = espace de référence)
- * @param {Array<{ getPlane(): object, hover(u: number | null, v?: number): void, press(u: number, v: number): boolean }>} options.panels
- * @returns {{ update(info: { xrFrame: XRFrame | null, referenceSpace: XRReferenceSpace | null }): void, dispose(): void }}
- */
-export function createControllers({ app, session, parent, panels }) {
-  const render = app?.render;
-  const group = new THREE.Group();
-  group.name = 'Manettes VR';
-  parent.add(group);
-
-  // Un trait de longueur 1 vers +Z (Object3D.lookAt oriente l'axe +Z vers la cible), étiré
-  // jusqu'à la cible ; une pastille au point visé.
-  const lineGeometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1)]);
-  const dotGeometry = new THREE.SphereGeometry(0.012, 16, 12);
-  /** @type {Map<XRInputSource, { line: THREE.Line, dot: THREE.Mesh }>} */
-  const visuals = new Map();
-  let hoveredDevice = null;
-
-  function visualFor(source) {
-    let visual = visuals.get(source);
-    if (!visual) {
-      const line = new THREE.Line(lineGeometry, new THREE.LineBasicMaterial({ color: IDLE_COLOR }));
-      const dot = new THREE.Mesh(dotGeometry, new THREE.MeshBasicMaterial({ color: TARGET_COLOR }));
-      line.frustumCulled = false;
-      group.add(line, dot);
-      visual = { line, dot };
-      visuals.set(source, visual);
+  /** Ce que vise la manette : un bouton du panneau, ou un objet de la scène. */
+  function target(controller) {
+    aim(controller);
+    const onPanel = panel.intersect(raycaster);
+    if (onPanel) return { kind: 'panel', button: onPanel.button, distance: onPanel.distance };
+    // Dans le laboratoire : équipements, étagère « Équipements » (modèles et câbles) et sol (pour se téléporter).
+    const lab = render.lab;
+    if (lab && lab.inVR) {
+      const aimed = lab.aimAt(raycaster.ray.origin, raycaster.ray.direction);
+      if (aimed && aimed.kind === 'device') return { kind: 'object', hit: { kind: 'device', id: aimed.id }, aimed, distance: aimed.distance };
+      if (aimed) return { kind: aimed.kind, aimed, distance: aimed.distance };
     }
-    return visual;
+    const hit = pick(render, raycaster);
+    if (hit) return { kind: 'object', hit, distance: hit.distance };
+    // Tolérance de visée : sur la maquette, un équipement ne fait que quelques centimètres.
+    // Si le rayon passe tout près (moins de AIM_TOLERANCE), on le considère comme visé.
+    const near = nearestDevice(raycaster.ray);
+    return near ? { kind: 'object', hit: near, distance: near.distance } : null;
   }
 
-  function removeVisual(source) {
-    const visual = visuals.get(source);
-    if (!visual) return;
-    group.remove(visual.line, visual.dot);
-    visual.line.material.dispose();
-    visual.dot.material.dispose();
-    visuals.delete(source);
-  }
-
-  /** Rayon d'une source d'entrée dans l'espace de référence, ou null si elle n'est pas suivie. */
-  function rayOf(source, xrFrame, referenceSpace) {
-    if (!source?.targetRaySpace || !xrFrame || !referenceSpace) return null;
-    // XRFrame.getPose(espace, espace de base) : null quand le suivi de la manette est perdu.
-    const pose = xrFrame.getPose(source.targetRaySpace, referenceSpace);
-    return pose ? rayFromPose(pose.transform) : null;
-  }
-
-  function targetOf(ray) {
-    let deviceHit = null;
-    try {
-      deviceHit = typeof render?.pickDeviceHit === 'function'
-        ? render.pickDeviceHit(ray.origin, ray.direction, { tolerance: AIM_TOLERANCE })
-        : null;
-    } catch (error) {
-      console.error('Lancer de rayon impossible :', error);
+  const AIM_TOLERANCE = THREE.MathUtils.degToRad(3);
+  const toDevice = new THREE.Vector3();
+  function nearestDevice(ray) {
+    let best = null;
+    for (const def of (app.sim.scenario && app.sim.scenario.devices) || []) {
+      const object = render.deviceObject(def.id);
+      if (!object) continue;
+      object.getWorldPosition(toDevice).sub(ray.origin);
+      const distance = toDevice.length();
+      const angle = toDevice.angleTo(ray.direction);
+      if (angle < AIM_TOLERANCE && (!best || angle < best.angle)) best = { kind: 'device', id: def.id, distance, angle, object };
     }
-    return resolveTarget(ray, panels.map((panel) => panel.getPlane()), deviceHit);
+    return best;
   }
 
-  function setHoveredDevice(id) {
-    const change = hoverChange(hoveredDevice, id, app?.ui?.getSelection?.() ?? null);
-    hoveredDevice = id;
-    if (typeof render?.highlightDevice !== 'function') return;
-    try {
-      for (const { id: previous, mode } of change.restore) render.highlightDevice(previous, mode);
-      if (change.light) render.highlightDevice(change.light, 'active');
-    } catch (error) {
-      console.error('Surbrillance au survol impossible :', error);
-    }
-  }
+  const lineGeometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+  const hands = [0, 1].map((index) => {
+    const controller = xr.getController(index);
+    const line = new THREE.Line(lineGeometry, new THREE.LineBasicMaterial({ color: 0x7dd3fc }));
+    line.scale.z = RAY_LENGTH;
+    line.raycast = () => {};
+    controller.add(line);
+    const onSelect = () => {
+      const aimed = target(controller);
+      const build = app.labHud && app.labHud.build;
+      if (aimed && aimed.kind === 'panel') { if (aimed.button) panel.press(aimed.button); return; }
+      // Construire (labBuild.mjs) : les mains pleines, la gâchette pose, installe ou branche ;
+      // sur une étagère, elle prend un modèle, un meuble ou un câble.
+      if (build && render.lab && render.lab.inVR) {
+        const labTarget = aimed ? aimed.aimed || null : null;
+        if (build.held || (labTarget && ['catalog', 'furnitureCatalog', 'cable'].includes(labTarget.kind))) {
+          build.setVRTarget(labTarget);
+          if (build.click(labTarget)) return;
+        }
+      }
+      if (!aimed) return;
+      if (aimed.kind === 'floor') {
+        render.lab.teleportVR(aimed.aimed.point);
+      } else if (aimed.kind === 'catalog') {
+        if (app.labHud) app.labHud.addFromCatalog(aimed.aimed.type, aimed.aimed.model);
+      } else if (aimed.kind === 'cable') {
+        if (app.labHud && app.labHud.pickCable) app.labHud.pickCable(aimed.aimed.cable); // câble des prochains branchements
+      } else if (app.selection) {
+        app.selection.select(aimed.hit);
+      }
+    };
+    controller.addEventListener('select', onSelect);
+    // Poignée latérale (grip) : reprendre ce qui est visé (équipement, meuble), débrancher une
+    // prise, ou reposer ce qu'on a en main.
+    const onSqueeze = () => {
+      const build = app.labHud && app.labHud.build;
+      if (!build || !render.lab || !render.lab.inVR) return;
+      const aimed = target(controller);
+      const labTarget = aimed ? aimed.aimed || null : null;
+      build.setVRTarget(labTarget);
+      build.grab(labTarget);
+    };
+    controller.addEventListener('squeeze', onSqueeze);
+    render.scene.add(controller);
+    return { controller, line, onSelect, onSqueeze };
+  });
 
-  /** À appeler à chaque image de la session (abonné à app.render.onFrame). */
-  function update({ xrFrame, referenceSpace }) {
-    const sources = [...(session.inputSources ?? [])];
-    for (const source of [...visuals.keys()]) if (!sources.includes(source)) removeVisual(source);
-
-    const panelHover = panels.map(() => null);
-    let deviceHover = null;
-    for (const source of sources) {
-      const ray = rayOf(source, xrFrame, referenceSpace);
-      const visual = visualFor(source);
-      visual.line.visible = Boolean(ray);
-      visual.dot.visible = false;
-      if (!ray) continue;
-
-      const target = targetOf(ray);
-      const length = target ? target.distance : RAY_LENGTH;
-      visual.line.position.set(ray.origin.x, ray.origin.y, ray.origin.z);
-      visual.line.lookAt(ray.origin.x + ray.direction.x, ray.origin.y + ray.direction.y, ray.origin.z + ray.direction.z);
-      visual.line.scale.set(1, 1, length);
-      visual.line.material.color.setHex(target ? TARGET_COLOR : IDLE_COLOR);
-      if (target) {
-        visual.dot.visible = true;
-        visual.dot.position.set(target.point.x, target.point.y, target.point.z);
-        if (target.kind === 'panel') panelHover[target.index] = target;
-        else deviceHover = target.id;
+  // Anneau posé au sol là où l'on va se téléporter.
+  const marker = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.26, 32), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 }));
+  marker.rotation.x = -Math.PI / 2;
+  marker.visible = false;
+  marker.raycast = () => {};
+  render.scene.add(marker);
+  // Rotation par crans (30°) avec le joystick : on attend qu'il revienne au centre.
+  const SNAP = Math.PI / 6;
+  const armed = new Map();
+  function snapTurn() {
+    const session = app.xr && app.xr.session;
+    if (!session || !render.lab || !render.lab.inVR) return;
+    for (const source of session.inputSources || []) {
+      const axes = source.gamepad && source.gamepad.axes;
+      if (!axes || axes.length < 2) continue;
+      const x = axes.length >= 4 ? axes[2] : axes[0];
+      const key = source.handedness || 'none';
+      if (Math.abs(x) < 0.3) armed.set(key, true);
+      else if (Math.abs(x) > 0.75 && armed.get(key) !== false) {
+        armed.set(key, false);
+        render.lab.turnVR(x > 0 ? -SNAP : SNAP);
       }
     }
-    panels.forEach((panel, index) => {
-      const hit = panelHover[index];
-      panel.hover(hit ? hit.u : null, hit?.v);
-    });
-    setHoveredDevice(deviceHover);
   }
-
-  // « select » : action principale de la manette (gâchette), émise une fois par appui complet.
-  // L'évènement porte le XRFrame de l'instant et la source d'entrée : on refait le lancer de rayon
-  // avec cette pose exacte plutôt que de réutiliser celle de la dernière image.
-  const onSelect = (event) => {
-    // Le renderer change à l'entrée en VR : on demande l'espace de référence au rendu, à chaque fois.
-    const referenceSpace = render?.getReferenceSpace?.() ?? null;
-    const ray = rayOf(event.inputSource, event.frame, referenceSpace);
-    const action = selectAction(ray ? targetOf(ray) : null);
-    if (!action) return;
-    if (action.type === 'press') panels[action.index].press(action.u, action.v);
-    else app?.ui?.select?.(action.id);
-  };
-  session.addEventListener('select', onSelect);
+  // À chaque image : le rayon s'arrête sur ce qu'il touche et le bouton visé s'éclaire.
+  const offFrame = render.onFrame(() => {
+    if (!presenting()) return;
+    let hovered = null;
+    let floor = null;
+    snapTurn();
+    const build = app.labHud && app.labHud.build;
+    let buildTarget = null;
+    for (const hand of hands) {
+      const aimed = target(hand.controller);
+      // La silhouette de ce que l'on pose suit le rayon de la manette (la droite d'abord).
+      if (aimed && aimed.aimed && (!buildTarget || hand === hands[1])) buildTarget = aimed.aimed;
+      hand.line.scale.z = aimed ? aimed.distance : RAY_LENGTH;
+      hand.line.material.color.setHex(aimed ? 0x4ade80 : 0x7dd3fc);
+      if (aimed && aimed.kind === 'panel' && aimed.button) hovered = aimed.button;
+      if (aimed && aimed.kind === 'floor' && hand.controller.visible !== false) floor = aimed.aimed.point;
+      if (aimed && aimed.kind === 'floor') hand.line.material.color.setHex(0x22d3ee);
+      if (aimed && (aimed.kind === 'catalog' || aimed.kind === 'cable')) hand.line.material.color.setHex(0xfbbf24);
+    }
+    panel.hover(hovered);
+    if (build) build.setVRTarget(buildTarget);
+    if (build && build.held) floor = null; // les mains pleines, la gâchette pose : pas de téléportation
+    marker.visible = !!floor;
+    if (floor) marker.position.copy(render.lab.room.localToWorld(floor.clone().setY(0.01)));
+  });
 
   return {
-    update,
+    hands,
     dispose() {
-      session.removeEventListener('select', onSelect);
-      setHoveredDevice(null);
-      for (const source of [...visuals.keys()]) removeVisual(source);
-      parent.remove(group);
+      offFrame();
+      render.scene.remove(marker);
+      marker.geometry.dispose();
+      marker.material.dispose();
+      for (const hand of hands) {
+        hand.controller.removeEventListener('select', hand.onSelect);
+        hand.controller.removeEventListener('squeeze', hand.onSqueeze);
+        hand.controller.remove(hand.line);
+        hand.line.material.dispose();
+        render.scene.remove(hand.controller);
+      }
       lineGeometry.dispose();
-      dotGeometry.dispose();
     },
   };
 }

@@ -1,55 +1,91 @@
-// Pôle render : couleur et taille des paquets selon leur protocole (fonctions pures).
+// Apparence des paquets. Un paquet est une CARTE-MESSAGE posée au-dessus d'un point lumineux
+// qui glisse sur le câble (packetAnimator.mjs) :
+//   - 1re ligne : le type de message (« ICMP Echo Reply », « ARP Request ») ;
+//   - 2e ligne : qui parle à qui (« PC3 → PC1 », « PC1 → tous ») — packetCaption ci-dessous ;
+//   - le liseré de la carte et le point ont la COULEUR du protocole, un simple repère en plus :
+//     la légende vivante de l'interface n'affiche que les protocoles du scénario en cours.
 //
-// Une couleur par protocole, assez différentes pour se distinguer sur le fond sombre de la scène
-// et dans le journal de l'interface (qui les lit par app.render.packetStyle). Une diffusion
-// (MAC ff:ff:ff:ff:ff:ff) est dessinée plus grosse, de la même couleur : on voit à la fois
-// « quel protocole » et « envoyé à tous ».
+// Ce fichier ne contient que des données et des calculs (pas de Three.js) : l'interface s'en
+// sert aussi, et il se teste sans navigateur.
 
-/** Couleurs par protocole (hexadécimal CSS). */
+/** Couleur de chacune des neuf familles de paquets (contraste vérifié sur fond sombre). */
 export const PROTOCOL_COLORS = Object.freeze({
-  arp: '#ffd166', // jaune
-  icmp: '#ef476f', // rose
-  udp: '#06d6a0', // vert
-  dns: '#a78bfa', // violet
-  dhcp: '#f78c3b', // orange
-  tcp: '#4ea8ff', // bleu
-  http: '#38d9f5', // cyan
+  arp: '#f59e0b',  // ambre
+  icmp: '#22c55e', // vert
+  ip: '#94a3b8',   // gris (paquet IP générique, paquet de test)
+  udp: '#06b6d4',  // cyan
+  tcp: '#3b82f6',  // bleu
+  dns: '#a855f7',  // violet
+  dhcp: '#ec4899', // rose
+  http: '#ef4444', // rouge
+  ipv6: '#14b8a6', // turquoise
 });
 
-/** Couleur des protocoles sans couleur propre (démonstration, protocole futur). */
-export const DEFAULT_COLOR = '#c0c8d2';
-
-export const UNICAST_RADIUS = 0.3;
-export const BROADCAST_RADIUS = 0.42;
-
-/** Libellés courts des protocoles, pour la légende. */
-export const PROTOCOL_LABELS = Object.freeze({
-  arp: 'ARP', icmp: 'ICMP', udp: 'UDP', dns: 'DNS', dhcp: 'DHCP', tcp: 'TCP', http: 'HTTP',
+export const PROTOCOL_NAMES = Object.freeze({
+  arp: 'ARP', icmp: 'ICMP', ip: 'IP', udp: 'UDP', tcp: 'TCP', dns: 'DNS', dhcp: 'DHCP', http: 'HTTP', ipv6: 'IPv6',
 });
+
+const FALLBACK_COLOR = '#e2e8f0';
+
+export function packetColor(packet) {
+  return PROTOCOL_COLORS[packet && packet.protocol] || FALLBACK_COLOR;
+}
+
+/** Type de diffusion d'un paquet : 'unicast' (par défaut), 'broadcast' ou 'multicast'. */
+const CASTS = new Set(['unicast', 'broadcast', 'multicast']);
+
+/** Style d'un paquet : { color, cast } — couleur du protocole et type de diffusion. */
+export function packetStyle(packet) {
+  return { color: packetColor(packet), cast: CASTS.has(packet && packet.cast) ? packet.cast : 'unicast' };
+}
+
+const ZERO_MAC = /^0{2}(:0{2}){5}$/;
+const isUnspecifiedIp = (ip) => !ip || ip === '0.0.0.0' || ip === '::';
 
 /**
- * Style d'un paquet.
- * @param {string} protocol champ packet.protocol
- * @param {boolean} [broadcast] paquet diffusé
- * @returns {{ color: string, radius: number }}
+ * Qui parle à qui : { from, to } où chacun est { name } (nom d'équipement), { everyone: true }
+ * (diffusion) ou { group: true } (multidiffusion). Les adresses IP (bout à bout) sont préférées
+ * aux adresses MAC (le saut en cours) : « PC1 → PC3 » sur chaque câble traversé.
+ * @param {Object} packet
+ * @param {{ nameOfIp: (ip: string) => string|null, nameOfMac: (mac: string) => string|null }} lookup
  */
-export function packetStyle(protocol, broadcast = false) {
-  const color = PROTOCOL_COLORS[String(protocol ?? '').toLowerCase()] ?? DEFAULT_COLOR;
-  return { color, radius: broadcast ? BROADCAST_RADIUS : UNICAST_RADIUS };
+export function packetParties(packet, { nameOfIp = () => null, nameOfMac = () => null } = {}) {
+  const p = packet || {};
+  const ip = p.ip || p.ipv6 || null;
+  const eth = p.eth || {};
+  const endpoint = (ipAddress, mac, side) => {
+    if (side === 'to') {
+      if (p.cast === 'broadcast' || ipAddress === '255.255.255.255') return { everyone: true };
+      if (p.cast === 'multicast' || (ipAddress && /^ff/i.test(ipAddress))) return { group: true };
+    }
+    const byIp = !isUnspecifiedIp(ipAddress) && nameOfIp(ipAddress);
+    if (byIp) return { name: byIp };
+    const byMac = mac && !ZERO_MAC.test(mac) && nameOfMac(mac);
+    if (byMac) return { name: byMac };
+    return { name: '?' };
+  };
+  // ARP : l'émetteur et la cible sont dans le message lui-même.
+  if (p.arp) {
+    return {
+      from: endpoint(p.arp.senderIp, p.arp.senderMac, 'from'),
+      to: p.arp.op === 'request' ? { everyone: true } : endpoint(p.arp.targetIp, p.arp.targetMac, 'to'),
+    };
+  }
+  return {
+    from: endpoint(ip && ip.src, eth.src, 'from'),
+    to: endpoint(ip && ip.dst, eth.dst, 'to'),
+  };
 }
 
-/** Couleurs de charge d'un lien (phase 5) : au repos, < 50 %, 50 à 80 %, ≥ 80 %. */
-export const LOAD_COLORS = Object.freeze({ idle: '#70b7df', low: '#06d6a0', medium: '#f7b538', high: '#ef476f' });
-
-/** Niveau de charge d'un lien d'après son utilisation (0 à 1). */
-export function loadLevel(ratio) {
-  if (!(ratio >= 0.01)) return 'idle';
-  if (ratio >= 0.8) return 'high';
-  if (ratio >= 0.5) return 'medium';
-  return 'low';
+/** « PC1 → tous » (ou « PC1 → all » en anglais). */
+export function packetCaption(packet, lookup, lang = 'fr') {
+  const { from, to } = packetParties(packet, lookup);
+  const words = lang === 'en' ? { everyone: 'all', group: 'group' } : { everyone: 'tous', group: 'groupe' };
+  const show = (party) => (party.everyone ? words.everyone : party.group ? words.group : party.name);
+  return `${show(from)} → ${show(to)}`;
 }
 
-/** '#ffd166' → 0xffd166 (pour Three.js). */
-export function colorNumber(hex) {
-  return Number.parseInt(hex.slice(1), 16);
+/** Légende : [{ id, name, color }] dans l'ordre d'affichage. */
+export function legend() {
+  return Object.keys(PROTOCOL_COLORS).map((id) => ({ id, name: PROTOCOL_NAMES[id], color: PROTOCOL_COLORS[id] }));
 }

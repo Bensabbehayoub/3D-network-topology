@@ -1,187 +1,257 @@
 # Manuel utilisateur
 
-Rédaction : Ramy. Version finale (13 novembre 2026) : elle décrit l'application telle qu'elle fonctionne à la fin de la refonte.
-
-Sommaire : [ouvrir](#1-ouvrir-lapplication) · [l'écran](#2-lécran) · [explorer la scène](#3-explorer-la-scène) · [jouer un scénario](#4-jouer-un-scénario) · [inspecter un paquet](#5-inspecter-un-paquet) · [fiche d'équipement et débit](#6-fiche-déquipement-et-débit) · [recommandations](#7-recommandations) · [construire sa topologie](#8-construire-sa-topologie) · [réalité virtuelle](#réalité-virtuelle) · [installer, hors ligne](#10-installer-lapplication-et-lutiliser-hors-ligne) · [FAQ et dépannage](#11-faq-et-dépannage)
+3D Network Topology montre, dans une scène 3D, comment les protocoles réseau échangent leurs messages. Vous
+choisissez un scénario, vous lancez la lecture, et chaque message est animé et expliqué.
 
 ## 1. Ouvrir l'application
 
-1. Ouvrir **https://bensabbehayoub.github.io/3D-network-topology/** dans **Chrome ou Edge récents**, sur PC ou smartphone.
-2. Rien à installer : la page charge la topologie 3D et le premier scénario (ARP).
+Ouvrez l'adresse du site dans **Chrome** (PC ou smartphone) : `https://<compte>.github.io/<depot>/`.
+Rien à installer, aucun compte à créer.
 
-L'application a besoin de **WebGPU** pour la 3D : sans lui, la zone de la scène affiche « WebGPU requis ». Firefox et Safari ne l'activent pas encore partout.
+L'application s'ouvre **dans le laboratoire** (voir la partie 13) : une salle où le réseau du scénario est monté
+dans des baies et sur des postes de travail. Le bouton **Mode classique** (en haut à droite de la scène, à côté de **Survol** ; ou la touche **L**)
+affiche à la place une **vue d'ensemble** de la topologie, pour voir d'un coup d'œil qui est relié à qui ; les
+équipements, les câbles et les paquets y sont dessinés plus grands. **Retour au labo** (ou **L**) ramène dans la
+salle. Pour ouvrir directement le mode classique, ajoutez `?classique` à l'adresse.
 
-## 2. L'écran
+L'écran comporte trois parties :
 
-![Mode Explorer : scène, barre de lecture, explications et journal](captures/explorer-ping.jpg)
-
-| Zone | Rôle |
+| Partie | Contenu |
 | --- | --- |
-| En-tête, à gauche | Titre, bascule **Explorer \| Construire**, liste des **scénarios** |
-| En-tête, à droite | Statut **WebXR** et bouton **Entrer en VR** ; bouton **Installer** ; badge **Hors ligne** quand le réseau manque |
-| Centre | Scène 3D : PC, switches, routeurs, serveurs, câbles et étiquettes (nom, adresse IP) |
-| Sous la scène | Barre de lecture : Lecture, Pause, Pas à pas, vitesse, Réinitialiser, temps simulé |
-| Panneau de droite, en haut | **Inspecteur** (équipement ou paquet sélectionné) ; en mode Construire, **Éditeur** |
-| Panneau de droite, en bas | Onglets **Explications** (étape en cours et journal) et **Recommandations** (avec le nombre de problèmes) |
+| **Barre du haut** | choix du scénario, bouton d'installation, bouton VR, langue (Français / English) |
+| **Scène 3D** et, dessous, les **commandes** | le réseau, les paquets ; Lecture, Pause, Pas à pas, Vitesse, Réinitialiser |
+| **Panneaux** (à droite sur PC, dessous sur téléphone) | explications, équipement sélectionné, inspecteur de paquet, journal |
 
-Sur smartphone, les zones s'empilent en une colonne qui défile ; tous les boutons font au moins 44 px.
+## 2. Se déplacer dans la scène
 
-![Version mobile](captures/mobile.jpg)
+En mode classique (et en mode **Survol** du laboratoire) :
 
-## 3. Explorer la scène
-
-| Action | Souris | Tactile |
+| Action | Souris | Écran tactile |
 | --- | --- | --- |
-| Tourner autour de la scène | glisser avec le bouton gauche | glisser un doigt |
-| Zoomer | molette | pincer |
-| Déplacer la vue | glisser avec le bouton droit | glisser deux doigts |
-| Sélectionner un équipement | clic | toucher |
-| Sélectionner un paquet en vol | clic sur le paquet (plus facile en pause) | toucher |
-| Désélectionner | touche Échap | toucher un autre équipement |
+| Tourner autour du réseau | glisser (bouton gauche) | glisser avec un doigt |
+| Zoomer | molette | pincer avec deux doigts |
+| Déplacer la vue | glisser (bouton droit) | glisser avec deux doigts |
+| Sélectionner | clic | toucher |
 
-## 4. Jouer un scénario
+Les équipements : **PC** (écran bleu), **serveur** (tour violette), **switch** (boîtier vert), **routeur** (boîtier orange).
+Au-dessus de chaque équipement : son nom, puis son adresse — l'adresse IP d'un PC, d'un serveur, d'un routeur ou
+d'un pare-feu (deux au plus, puis « +n »), l'adresse MAC d'un switch (un switch n'a pas d'adresse IP : il travaille
+avec les adresses MAC). Les petites étiquettes près des switches et des routeurs sont les noms de leurs ports.
 
-1. Choisir un **scénario** dans l'en-tête. Les 11 scénarios fournis :
+## 3. Jouer un scénario
 
-   | Scénario | Ce qu'il montre |
-   | --- | --- |
-   | ARP | La requête diffusée, la réponse et le cache ARP |
-   | Ping | ARP puis ICMP écho entre deux réseaux, à travers un routeur |
-   | Routage | Un ping à travers deux routeurs et leurs tables de routage |
-   | TTL | Un paquet dont le TTL tombe à 0 : perte et message ICMP « temps dépassé » |
-   | UDP | Des datagrammes sans connexion, et un port fermé (ICMP « port inaccessible ») |
-   | DNS | Une résolution de nom, le cache, un nom inexistant |
-   | DHCP | Les 4 messages Discover, Offer, Request, Ack, puis la vérification par ping |
-   | TCP | Poignée de main, données, perte et retransmission, fermeture, refus (RST) |
-   | HTTP | DNS, connexion TCP, deux pages demandées sur la même connexion (200 puis 404) |
-   | Débit | Trois transferts vers un serveur derrière un câble trop lent : goulot d'étranglement |
-   | Diagnostic | Un réseau mal configuré à corriger, à lire dans l'onglet Recommandations |
+1. Choisissez un scénario dans la liste en haut. Le panneau **Explications** en donne le résumé ; dépliez « À observer ».
+2. Appuyez sur **Lecture**. Les paquets se déplacent sur les câbles ; à chaque message, « Ce qui se passe » explique qui envoie quoi et pourquoi.
+3. **Pause** fige tout : les paquets restent où ils sont.
+4. **Pas à pas** avance jusqu'à la prochaine arrivée d'un paquet, puis s'arrête. C'est le meilleur mode pour apprendre : lisez l'explication, puis avancez.
+5. **Vitesse** : ×0,5 (ralenti), ×1, ×2, ×4.
+6. **Réinitialiser** revient au début ; les équipements oublient tout ce qu'ils avaient appris.
 
-2. Utiliser la **barre de lecture** :
+Raccourcis clavier : **Espace** = lecture / pause · **→** = pas à pas · **R** = réinitialiser.
 
-   | Bouton | Clavier | Effet |
-   | --- | --- | --- |
-   | ▶ Lecture / ⏸ Pause | Espace | Lance ou arrête la simulation |
-   | ⏭ Pas à pas | → | Avance jusqu'au prochain évènement, puis s'arrête |
-   | − ×1 + | | Vitesse de ×0,25 à ×4 |
-   | ↺ Réinitialiser | R | Revient à t = 0 ; le scénario se rejoue à l'identique |
+### Lire les paquets
 
-   Les raccourcis ne s'appliquent pas pendant la saisie dans un champ.
+Chaque paquet est une **carte-message** posée au-dessus d'un **point lumineux** qui glisse sur le câble :
 
-3. Suivre l'onglet **Explications** : en haut, l'étape en cours (titre, texte, instant) ; en dessous, le **journal** de tous les messages envoyés, avec une pastille de la couleur du protocole. Les paquets ont la même couleur dans la scène ; une diffusion (broadcast) est plus grosse.
+```
+   ┌──────────────────────┐
+   │ ICMP Echo Reply      │   type de message
+   │ PC3 → PC1            │   qui parle à qui
+   └──────────┬───────────┘
+              │
+   ═══════════●═══════════    point lumineux sur le câble
+```
 
-Le temps est ralenti : 1 seconde à l'écran correspond à 1 milliseconde de réseau. Les durées d'émission et les files d'attente restent donc réalistes, tout en étant visibles.
+- La 1re ligne donne le **type de message** : ARP Request, DHCP Discover, TCP SYN, HTTP GET /…
+- La 2e ligne dit **qui parle à qui** : « PC1 → PC3 » (de bout en bout, même derrière un routeur), « PC1 → tous »
+  pour une diffusion, « PC1 → groupe » pour une multidiffusion.
+- Le liseré de la carte et le point ont la couleur du protocole ; la **légende**, en bas à gauche de la scène,
+  n'affiche que les protocoles du scénario en cours.
+- Quand beaucoup de paquets circulent, les cartes éloignées ne gardent que la 1re ligne ; en s'approchant, la 2e
+  réapparaît.
+- Une trame **perdue** : sa carte devient rouge (« ✕ perdu »), puis tombe et s'efface.
+- Un **clic** sur une carte ouvre l'inspecteur : tous les champs du message (adresses, TTL, ports…).
 
-## 5. Inspecter un paquet
+### Les scénarios
 
-Cliquer sur une ligne du **journal**, ou sur un paquet en vol dans la scène. L'inspecteur affiche :
-
-- le **trajet** (de quel équipement à quel équipement, sur quel câble) et l'instant ;
-- les champs **couche par couche** : Ethernet (MAC source et destination), IP (adresses, TTL), UDP ou TCP (ports, numéros de séquence et d'acquittement, indicateurs SYN, ACK, FIN, RST, fenêtre), puis ARP, ICMP, DNS, DHCP ou HTTP selon le message.
-
-Le paquet choisi est mis en avant (plus gros) dans la scène.
-
-![Inspecteur d'un paquet ICMP](captures/inspecteur-paquet.jpg)
-
-## 6. Fiche d'équipement et débit
-
-Cliquer sur un équipement. L'inspecteur affiche sa **fiche** :
-
-- nom, type, **modèle** du catalogue (références génériques et fictives) et ses caractéristiques (repliables) ;
-- adresses IP, MAC et passerelle ;
-- le **tableau des ports** : vitesse négociée (la plus lente des deux bouts et du câble), équipement relié, débit émis ↑ et reçu ↓, charge ;
-- le **débit global** de l'équipement, mis à jour en direct pendant la lecture.
-
-Les **câbles changent de couleur** selon leur charge : bleu au repos, vert sous 50 %, orange de 50 à 80 %, rouge au-delà. Le scénario **Débit** montre un lien rouge vers le serveur.
-
-![Fiche du switch pendant le scénario Débit](captures/fiche-debit.jpg)
-
-## 7. Recommandations
-
-L'onglet **Recommandations** analyse la topologie, la configuration et le trafic mesuré. La pastille de l'onglet compte les problèmes critiques et les avertissements (pas les conseils).
-
-| Gravité | Sens | Exemples |
-| --- | --- | --- |
-| Critique | Le réseau ne fonctionne pas comme prévu | Adresse IP ou MAC en double, passerelle hors du sous-réseau, route manquante, pas de serveur DHCP ou DNS, boucle de commutation, lien saturé |
-| Avertissement | Fonctionne, mais dégradé ou risqué | Équipement isolé, câble limitant, vitesses de port différentes, sous-réseaux mélangés, goulot d'étranglement |
-| Conseil | Bonne pratique | Point de défaillance unique, passerelle sans routeur |
-
-Chaque problème donne sa **cause** et sa **correction**. Un clic le montre dans la scène : l'équipement est sélectionné et cadré, ou le câble passe en jaune. Les recommandations se mettent à jour pendant la lecture (une saturation apparaît quand le lien se remplit) et pendant la construction.
-
-![Recommandations du scénario Diagnostic](captures/recommandations.jpg)
-
-## 8. Construire sa topologie
-
-Cliquer sur **Construire** dans l'en-tête. L'éditeur remplace l'inspecteur ; la liste des scénarios et la barre de lecture sont masquées ; l'onglet Recommandations s'ouvre pour suivre la construction.
-
-![Éditeur : configuration de l'équipement sélectionné](captures/editeur.jpg)
-
-1. **Repartir de** : *Topologie vide* ou *Copie du scénario* affiché.
-2. **Ajouter un équipement** : choisir un modèle, puis *Placer dans la scène* (toucher le sol à l'endroit voulu ; Échap annule) ou *Ajouter au centre*.
-3. **Déplacer** : glisser l'équipement à la souris ou au doigt ; les câbles suivent.
-4. **Relier deux ports libres** : choisir les deux équipements, leurs ports et le **câble** (Cat 6 par défaut), puis *Relier*. La section **Câbles** liste les liens et permet de les retirer.
-5. **Équipement sélectionné** : le renommer, le supprimer, et le configurer :
-   - **Adresses IP** : saisir une adresse au format `192.168.1.10/24`, ou *Proposer* (adresse libre du réseau du segment ; .1 pour un routeur) ;
-   - **Passerelle et DNS** : *Proposer la passerelle* choisit le routeur du segment ;
-   - **Rôles de serveur** : DHCP, DNS ou web, avec une configuration proposée ;
-   - **Enregistrements DNS**, **Ports ouverts**, **Routes statiques** (routeurs).
-6. **Jouer cette topologie** : choisir un protocole (ping, routage, ARP, UDP, DNS, DHCP, TCP, HTTP, débit) et ses paramètres. Les erreurs qui empêchent la lecture (équipement sans adresse, pas de serveur DHCP, boucle de commutation…) sont expliquées et désactivent le bouton ; les avertissements laissent jouer, pour voir l'échec. Le bouton ramène en **Explorer** sur **« Ma topologie »**, en tête de la liste des scénarios.
-7. **Enregistrer et ouvrir** : la construction en cours est gardée automatiquement dans le navigateur (elle survit à un rechargement). *Enregistrer* lui donne un nom ; la liste permet de rouvrir ou supprimer une topologie. *Exporter en JSON* télécharge un fichier ; *Importer un JSON* en charge un (1 Mo au plus, même format que les scénarios fournis).
-
-En navigation privée ou si le stockage est plein, l'enregistrement est impossible : un message le dit et propose l'export JSON.
-
-## Réalité virtuelle
-
-### Statut WebXR
-
-Le badge en haut à droite indique si la scène peut s'afficher en VR :
-
-| Badge | Signification | Que faire |
-| --- | --- | --- |
-| 🟢 **WebXR détectée** | Un casque (réel ou émulé) est disponible | Cliquer sur **Entrer en VR** |
-| 🟠 **WebXR détectée** | L'API existe mais aucun casque n'est disponible | Choisir un appareil dans Immersive Web Emulator, puis recharger |
-| 🔴 **WebXR non détectée** | Navigateur sans WebXR, ou page hors HTTPS | Utiliser le mode classique, ou Chrome en HTTPS |
-
-Un clic sur le badge affiche le détail : contexte HTTPS, WebXR, sessions VR et AR, WebGPU, `XRGPUBinding` et le rendu utilisé (toujours WebGPU).
-
-### Tester sans casque
-
-1. Installer l'extension Chrome **Immersive Web Emulator** (Chrome Web Store, éditeur Meta).
-2. Ouvrir les outils de développement (F12), onglet **WebXR**, choisir un appareil (par exemple Meta Quest 3).
-3. Recharger la page : le badge devient vert. Cliquer sur **Entrer en VR**.
-4. Dans l'onglet WebXR, déplacer le casque et les manettes ; la gâchette se déclenche avec le bouton de la manette émulée.
-
-### Dans la session
-
-![Session VR dans l'émulateur](captures/vr.jpg)
-
-- La topologie devient une **maquette** posée devant vous, à hauteur de table ; les paquets y circulent.
-- Un **pupitre** de commandes : Lecture, Pause, Pas à pas, vitesse − et +, Réinitialiser, temps simulé.
-- Viser un **équipement** avec le rayon de la manette et appuyer sur la gâchette : sa fiche s'affiche sur un panneau (ports les plus chargés en premier, débit en direct).
-- Le panneau des **explications** suit l'étape en cours ; celui des **recommandations**, au-dessus de la maquette, réagit à la gâchette comme un clic en 2D.
-- **Quitter la VR** (bouton de l'émulateur ou du casque) ramène au mode classique, avec la vue d'avant.
-
-Le scénario se choisit et la topologie se construit en 2D ; la VR montre et joue le résultat.
-
-## 10. Installer l'application et l'utiliser hors ligne
-
-- **Installer** (en-tête) : Chrome et Edge installent l'application en un clic ; elle s'ouvre ensuite dans sa propre fenêtre. Si le navigateur ne le propose pas, le bouton explique comment faire (sur iPhone : Partager, puis « Sur l'écran d'accueil »). L'installation est facultative.
-- **Hors ligne** : après une première visite en ligne, toute l'application est en cache. Sans réseau, elle s'ouvre et fonctionne entièrement (scénarios, VR, éditeur) ; un badge **Hors ligne** s'affiche.
-- **Mise à jour** : une nouvelle version publiée est installée à la visite suivante en ligne.
-
-## 11. FAQ et dépannage
-
-| Question ou problème | Réponse |
+| Scénario | Ce que vous allez voir |
 | --- | --- |
-| Page blanche en ouvrant `index.html` par double-clic | Les modules JavaScript exigent un serveur : utiliser l'adresse en ligne, ou `python -m http.server` puis `http://localhost:8000` |
-| « WebGPU requis » | Utiliser Chrome ou Edge récents, pilotes graphiques à jour |
-| « WebXR non détectée » | L'adresse doit commencer par `https://` (ou `localhost`) ; Chrome recommandé |
-| Badge orange alors que l'émulateur est installé | Choisir un appareil dans l'onglet WebXR des outils de développement, puis recharger |
-| Bouton « Entrer en VR » grisé | Cliquer sur le badge WebXR pour voir la raison |
-| Je vois une ancienne version | Le Service Worker sert le cache : recharger deux fois, ou F12 → *Application* → *Clear site data* |
-| Les paquets vont trop vite | Baisser la vitesse, ou avancer avec Pas à pas |
-| Je ne trouve pas un paquet dans la scène | Mettre en pause puis cliquer sur sa ligne du journal |
-| Ma topologie a disparu | Revenir en Construire : le brouillon est retrouvé ; en navigation privée, rien n'est gardé (exporter en JSON) |
-| « Jouer cette topologie » est grisé | Lire les messages au-dessus du bouton : ils disent quoi corriger |
-| Pourquoi les modèles d'équipements ne sont pas des marques ? | Le catalogue est volontairement générique et fictif, avec des valeurs réalistes |
-| Les paquets sont-ils de vrais paquets ? | Non : tout est simulé dans le navigateur, aucun trafic réseau réel n'est envoyé |
+| Ping : ARP puis ICMP | ARP trouve une adresse MAC, puis le ping ; d'abord dans un réseau, puis à travers un routeur |
+| DHCP | un PC sans adresse obtient sa configuration en quatre messages |
+| UDP | un envoi sans connexion ; ce qui arrive quand le port est fermé |
+| DNS | un nom traduit en adresse IP ; un nom inexistant ; le cache |
+| TCP | ouverture en trois temps, données acquittées, fermeture ; connexion refusée |
+| HTTP | DNS, puis TCP, puis la page web ; une page introuvable (404) |
+| Routage statique et TTL | deux routeurs, le TTL qui diminue, un paquet détruit, une destination sans route |
+| IPv6 | la découverte de voisin qui remplace ARP |
+| Topologie de démonstration | un simple paquet de test, pour essayer les commandes |
+
+## 4. Lancer un ping entre deux machines
+
+1. Ouvrez le scénario **Ping**.
+2. Cliquez sur un premier PC : un anneau bleu l'entoure. Le panneau **Équipement** affiche ses adresses.
+3. Cliquez sur un second PC : anneau vert.
+4. Appuyez sur **Lancer un ping PC1 → PC4** dans le panneau Équipement.
+
+Le réseau est remis à zéro et le ping démarre : ARP d'abord, ICMP ensuite. « Revenir au scénario » rétablit les étapes prévues.
+
+## 5. Regarder un équipement
+
+Cliquez sur un équipement pour voir ses adresses et ses tables, qui se remplissent pendant la lecture :
+
+- **PC, serveur** : adresse IP, adresse MAC, passerelle, **cache ARP**, connexions TCP ;
+- **switch** : **table MAC** (quelle adresse derrière quel port) ;
+- **routeur** : **table de routage** et cache ARP.
+
+## 6. Inspecter un paquet
+
+1. Mettez en **pause** ou avancez **pas à pas** : le paquet arrivé reste affiché.
+2. Cliquez sur le paquet (sa carte) dans la scène — dans le laboratoire, visez-le avec le viseur, jusqu'à 12 m —
+   **ou** sur sa ligne dans le **Journal**. L'onglet **Lecture** s'ouvre s'il était caché.
+3. Le panneau **Inspecteur de paquet** détaille la trame comme un analyseur réseau, en-tête par en-tête :
+   - **Ethernet II** : MAC destination et source, type (0x0800 IPv4, 0x0806 ARP, 0x86DD IPv6), bourrage, FCS (CRC-32), taille ;
+   - **ARP** (opération, adresses de l'émetteur et de la cible), **IPv4** (version, longueurs, identification,
+     indicateurs, TTL, numéro de protocole, somme de contrôle de l'en-tête, adresses) ou **IPv6** ;
+   - **ICMP**, **ICMPv6**, **UDP** ou **TCP** : types et codes, ports (avec leur service : 53 DNS, 80 HTTP…),
+     numéros de séquence, indicateurs, fenêtre, longueur, somme de contrôle ;
+   - le message **DHCP**, **DNS** ou **HTTP**, et les données ;
+   - en bas, les **octets de la trame** en hexadécimal.
+   Les longueurs et les sommes de contrôle sont calculées sur la trame reconstruite octet par octet, comme sur un vrai
+   réseau (`src/sim/wire.mjs`).
+
+À essayer : dans le scénario Routage, inspectez le même ping avant et après un routeur. Les adresses IP n'ont pas
+changé, les adresses MAC si, et le TTL a perdu 1.
+
+## 7. Installer l'application (facultatif)
+
+L'installation n'est **pas nécessaire** : tout fonctionne dans le navigateur. Elle ajoute une icône sur l'appareil et ouvre l'application dans sa propre fenêtre.
+
+Cliquez sur le bouton **Installer** de la barre du haut.
+
+- **PC ou Android (Chrome, Edge)** : quand le navigateur le permet, le bouton est mis en avant (bleu) et ouvre
+  directement sa fenêtre d'installation. Sinon, il explique le geste : icône d'installation dans la barre d'adresse,
+  ou menu ⋮ de Chrome → *Installer…* (menu ⋯ d'Edge → *Applications* → *Installer ce site en tant qu'application*).
+- **Mac (Safari)** : le bouton rappelle le geste : menu *Fichier* → *Ajouter au Dock*.
+- **iPhone, iPad (Safari)** : bouton *Partager* → *Sur l'écran d'accueil*.
+- **Firefox sur ordinateur** : il ne sait pas installer les applications web ; le bouton conseille Chrome, Edge ou
+  Safari. L'application reste utilisable dans Firefox.
+
+Si vous refusez, rien ne change : continuez dans le navigateur. Le bouton disparaît quand l'application est installée,
+et il n'est pas affiché quand vous l'ouvrez déjà comme application installée.
+
+### Utilisation hors ligne
+
+Après **une première visite avec connexion**, l'application se recharge sans réseau (installée ou non). Une pastille « Hors ligne » le signale.
+
+## 8. Mode VR
+
+Avec un casque compatible WebXR, appuyez sur **Entrer en VR**. Sans casque, sur PC :
+
+1. Installez l'extension Chrome **Immersive Web Emulator**.
+2. Rechargez la page, puis appuyez sur **Entrer en VR**.
+3. Ouvrez les outils de développement (F12), onglet **WebXR**, pour bouger la tête et les manettes.
+
+Dans le casque, le réseau apparaît comme une maquette posée devant vous. À gauche, un **panneau de contrôle** reprend
+les commandes et l'explication en cours. Visez un bouton, un équipement ou un paquet avec le rayon d'une manette, puis
+appuyez sur la **gâchette**. Le bouton **Quitter** du panneau termine la session.
+
+Si le bouton indique **VR indisponible**, aucun casque ni émulateur n'a été détecté : l'application reste entièrement utilisable à l'écran. Un clic sur ce bouton ouvre le panneau **Technologies** (voir ci-dessous), qui montre ce qui manque.
+
+L'application dessine **en WebGPU seulement**, à l'écran comme en VR (pastille « WebGPU » en bas à droite de la
+scène). À l'entrée en VR, un message indique la voie choisie : « VR WebGPU (directe) » sur un casque dont le navigateur
+relie WebXR et WebGPU, « VR WebGPU (pont pour émulateur) » avec l'Immersive Web Emulator. Si un casque affiche qu'il ne
+sait pas encore afficher du WebGPU en VR, activez « WebXR WebGPU » dans les réglages expérimentaux de son navigateur.
+
+**Panneau « Technologies ».** Un clic sur la pastille **WebGPU** (en bas à droite de la scène), sur **VR indisponible**,
+ou sur **Détails techniques** quand WebGPU manque, ouvre un panneau qui mesure en direct ce que l'appareil fournit :
+contexte sécurisé (HTTPS), rendu WebGPU et version de Three.js, carte graphique, qualité de l'image, WebXR, session VR
+immersive, liaison WebXR + WebGPU (`XRGPUBinding`), possibilité de VR sur cet appareil, hors-ligne, installation.
+Chaque ligne est verte (ça marche), orange (ça marche avec une réserve), rouge (ça ne marchera pas) ou grise (sans
+objet), avec un conseil quand ce n'est pas vert. **Copier le rapport** le met dans le presse-papiers, pour le joindre à
+un message. Avant une démonstration en VR sur un casque, ouvrez ce panneau dans le navigateur du casque : la ligne
+« VR sur cet appareil » dit si la VR marchera.
+
+À droite, un second panneau a trois onglets : **Étape** (l'explication en cours), **Fiche** (la fiche technique et
+les débits de l'équipement visé) et **Diagnostic** (les problèmes du réseau, avec un bouton **Corriger**).
+
+## 10. Débit : des liens plus ou moins rapides
+
+Chaque câble a une vitesse : la plus petite de celles des deux cartes réseau et du câble. Son **étiquette** donne son
+type et cette vitesse réelle : « Cat 6 · 1 Gb/s ». Quand quelque chose bride le lien, elle est **orange** et dit quoi :
+« Cat 5 · 100 Mb/s — bridé par le câble », « bridé par PC2 » ; celles-là sont toujours visibles. Les autres
+apparaissent quand on s'approche du câble, quand on sélectionne un équipement (pour ses câbles) et dans l'onglet
+**Construire**. Pendant la lecture, une étiquette « **Charge** 72 % » signale un lien très utilisé : orange au-delà de
+50 %, rouge au-delà de 80 %.
+
+Ouvrez le scénario **Débit** : un même fichier envoyé depuis un poste Gigabit puis depuis un ancien poste à
+100 Mb/s, des segments perdus puis renvoyés, et trois envois simultanés qui se partagent le lien du serveur. Le
+journal affiche à la fin de chaque transfert sa durée et son débit utile. La vitesse **×0,25** aide à suivre les
+retransmissions.
+
+Cliquez un équipement : sous ses adresses, la **fiche technique** donne son modèle, ses caractéristiques (calculées
+à partir de ses ports) et, pendant la lecture, les **ports en direct** : vitesse, débits émis et reçus, file
+d'attente et trames perdues.
+
+## 11. Diagnostic : trouver ce qui ne va pas
+
+L'onglet **Diagnostic** (en haut de la colonne de droite) vérifie le réseau affiché : adresses en double, passerelle
+mal réglée, route manquante, boucle de câbles, câble trop lent… Chaque constat explique **pourquoi** c'est un
+problème et **que faire**. **Montrer** surligne les équipements et câbles concernés ; **Corriger** applique la
+correction proposée ; **Tout corriger** les enchaîne. **Revenir au scénario d'origine** annule tout.
+
+Essayez le scénario **Diagnostic** : jouez-le (les pings échouent), corrigez, rejouez.
+
+## 12. Construire son propre réseau
+
+L'onglet **Construire** ouvre l'éditeur (détails : `docs/editeur.md`) :
+
+1. **Nouveau réseau vide** (ou **Modifier le scénario affiché**) ;
+2. ajoutez des PC, serveurs, switchs et routeurs (choisissez le modèle au-dessus du bouton **+**) ;
+3. glissez-les dans la scène ; reliez-les avec l'outil **Relier** (cliquez deux équipements) ;
+4. cliquez un équipement pour le régler, ou utilisez **Adressage automatique** ;
+5. choisissez un échange (ping, transfert TCP, page web…) et **Lancer**.
+
+**Annuler** / **Rétablir** corrigent une erreur. Le réseau est enregistré automatiquement dans le navigateur ;
+**Enregistrer sous…** en garde plusieurs, **Exporter** / **Importer** passent par un fichier JSON.
+
+Sous chaque bouton **+**, la fiche du modèle choisi indique ses ports, sa description et son système (style de
+commandes IOS, VRP ou invite de commandes) ; un switch non administrable n'a pas de console.
+
+## 13. Le laboratoire et les consoles
+
+L'application s'ouvre dans une salle où les switchs, routeurs, pare-feu et serveurs sont montés dans des baies, et
+les PC posés sur des postes de travail. **ZQSD** / **WASD** pour marcher, la **souris** pour regarder (cliquez d'abord
+dans la scène), **E** pour ouvrir la **console** de l'équipement visé, **V** pour voir la salle d'en haut, **L** pour
+passer en mode classique (et revenir), **Échap** pour libérer la souris.
+**Construire à la main** (guide complet : `docs/laboratoire.md`, partie 2 bis). Steve a des mains : un clic sur
+l'étagère **Mobilier** prend une baie, un poste de travail ou une table, un clic le pose (**R** : tourner) ; un clic
+sur l'étagère **Équipements** prend un modèle, que l'on installe en visant le bon meuble (l'emplacement U libre d'une
+baie s'allume en vert) ; un clic sur un rouleau de câble le prend : on vise une prise (« SW1 · Gi0/3 — libre »), on
+clique, puis la prise de l'autre équipement. **F** reprend ce que vous visez (ou débranche une prise) et repose ce que
+vous avez en main ; **Suppr** le retire. Chaque geste s'annule avec **Annuler** (onglet Construire).
+
+La console (aussi accessible par **Ouvrir la console** dans le panneau Équipement) accepte de vraies commandes :
+`enable`, `configure terminal`, `show ip route`, `interface g0/1`, `ip address …`, `switchport access vlan 20`,
+`ip access-list extended …`, `ping 10.0.2.10`… **Tab** complète, **?** affiche l'aide, **↑ ↓** reprennent une
+commande. Toute la liste : `docs/console.md`.
+
+L'onglet **Missions** propose six exercices guidés (une panne à réparer, un pare-feu à ouvrir, un réseau à
+construire de zéro) : les objectifs se cochent tout seuls, avec trois indices et une explication « Pourquoi ? ».
+
+En VR, vous êtes dans le laboratoire à l'échelle réelle : gâchette sur le sol pour vous téléporter, joystick pour
+tourner, gâchette sur un équipement pour ouvrir sa console sur un pupitre avec un **clavier 3D**. Détails :
+`docs/laboratoire.md`.
+
+## 9. Dépannage
+
+| Problème | Solution |
+| --- | --- |
+| Pas de scène 3D ; message « … La scène 3D a besoin de WebGPU » | ouvrez l'application dans Chrome ou Edge récents, Safari 26+ ou Firefox 141+ (Windows) ; activez l'accélération matérielle ; mettez à jour le pilote graphique. Le reste de l'application (scénarios, journal, consoles) fonctionne quand même |
+| Rien ne bouge | appuyez sur **Lecture** ; si l'état affiche « Terminé », appuyez sur **Réinitialiser** |
+| Impossible de cliquer sur un paquet | mettez en pause d'abord ; ou passez par le **Journal** |
+| Le bouton « Installer » n'apparaît pas | l'application est déjà installée, ou le navigateur ne le propose pas (voir § 7 pour Safari) |
+| « VR indisponible » | cliquez dessus : le panneau « Technologies » montre ce qui manque ; installez Immersive Web Emulator et rechargez ; vérifiez que l'adresse commence par `https://` |
+| L'application ne s'ouvre pas hors ligne | il faut l'avoir ouverte une fois avec une connexion |
+| L'ancienne version s'affiche encore | rechargez la page une seconde fois |
+| L'affichage est lent sur téléphone | fermez les autres onglets ; réduisez la vitesse de lecture |
+| Texte trop petit dans la scène | zoomez (molette ou pincement) |

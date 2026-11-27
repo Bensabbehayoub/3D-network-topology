@@ -1,43 +1,36 @@
 # DNS — Domain Name System
 
-| Prévu (planning) | Réalisé | Couche | Fichiers |
-| --- | --- | --- | --- |
-| Aziz, S4 | Refonte, phase 4b | Couche 7 (application), sur UDP port 53 | `src/sim/protocols/dns.mjs`, `scenarios/dns.json`, `tests/dns.test.mjs` |
+**Rôle.** Traduire un nom (`www.supcom.tn`) en adresse IP.
 
-> Statut : **implémenté et testé.** HTTP réutilise `resolveName` avant d'ouvrir sa connexion.
+| | |
+| --- | --- |
+| Code | `src/sim/protocols/dns.mjs` |
+| Tests | `tests/dns.test.mjs` |
+| Scénario | `scenarios/dns.json` |
+| Couche | application — transporté par UDP, port 53 |
+| Action de scénario | `{ "action": "dns", "from": "pc1", "name": "www.supcom.tn" }` |
 
-## Rôle
+## Déroulement du scénario
 
-DNS traduit un nom (`www.ecole.test`) en adresse IP. Le client interroge son serveur DNS, qui répond à partir de ses enregistrements ; le client garde la réponse en cache pendant sa durée de vie (TTL).
+1. **Résoudre `www.supcom.tn`.** PC1 envoie une question à son serveur DNS (`dns.query`). Comme pour tout premier
+   échange, ARP trouve d'abord la MAC du serveur. Le serveur répond avec l'adresse (`dns.response`) ; PC1 la garde en cache (`dns.resolved`).
+2. **Un nom qui n'existe pas.** Le serveur répond « NXDOMAIN » (`dns.nxdomain`) : la résolution échoue (`dns.failed`).
+3. **La même question une seconde fois.** PC1 trouve la réponse dans son cache DNS (`dns.cacheHit`) : aucun paquet ne circule.
 
-## Messages simulés
+Configuration dans le scénario : l'hôte indique son serveur (`"dns": "192.168.1.53"`), le serveur ses enregistrements
+(`"services": { "dns": { "records": { "www.supcom.tn": "192.168.1.80" } } }`).
 
-| Message | Sens | Contenu essentiel |
-| --- | --- | --- |
-| Requête DNS (type A) | Client → serveur DNS (UDP 53) | Identifiant, « Quelle est l'adresse de www.ecole.test ? » |
-| Réponse DNS | Serveur DNS → client | Même identifiant, réponse `www.ecole.test = …` (TTL 300 s) ou code NXDOMAIN |
+## Ce que montre l'inspecteur
 
-## Scénario pédagogique
-
-`dns.json` : PC 1 sur un réseau, serveur DNS et serveur web sur un autre, reliés par un routeur. Le PC demande trois noms à 7 s d'intervalle : `www.ecole.test`, encore `www.ecole.test`, puis `inconnu.ecole.test`. Séquence relevée (25 envois, 17,2 s) :
-
-1. ARP vers la passerelle, requête DNS, ARP du routeur vers le serveur DNS, réponse.
-2. Deuxième demande : **réponse prise dans le cache**, aucun paquet.
-3. Troisième demande : requête, réponse **NXDOMAIN** (nom inexistant).
-
-## Champs affichés par l'inspecteur
-
-Ethernet, IP, ports UDP, identifiant de requête, question (nom, type), code de réponse, réponses (adresse, TTL).
+Identifiant de transaction (le même dans la question et dans la réponse), nature du message (question ou réponse), nom demandé, code de réponse et adresse trouvée.
+Sous la couche DNS, l'inspecteur montre l'en-tête UDP (port 53) : DNS est bien un passager d'UDP.
 
 ## Simplifications pédagogiques
 
-- Résolution directe par un seul serveur, qui fait autorité (pas de récursion racine → TLD → serveur du domaine).
-- Enregistrements A seulement.
-- Délai d'attente de 10 s simulées (au lieu de 5 s réels) pour tenir compte des durées ralenties.
+- un seul serveur qui connaît toutes les réponses : pas de résolution récursive (racine → `.tn` → `supcom.tn`) ;
+- enregistrements de type A uniquement ;
+- les entrées du cache n'expirent pas (pas de TTL DNS).
 
-## Implémentation
+## Utilisé par
 
-- `protocols/dns.mjs` : `resolveName(ctx, client, name, { onResolved, onFailed })` (cache, requête par `sendUdp`, temporisation), `handleDns(ctx, device, packet)` côté serveur (enregistrements `records` du scénario).
-- Configuration : serveur DNS de chaque hôte (`dns`), ou obtenu par DHCP pendant l'exécution.
-- Le diagnostic signale un client sans serveur DNS ou un serveur DNS introuvable.
-- Tests (`tests/dns.test.mjs`) : scénario (requête, réponse, cache, NXDOMAIN) ; TTL 0 (pas de cache) ; hôte sans serveur DNS (échec immédiat) ; serveur injoignable (délai écoulé) ; champs de l'inspecteur.
+HTTP : avant d'ouvrir la connexion TCP, le navigateur simulé résout le nom de l'URL avec `dns.resolve()`.

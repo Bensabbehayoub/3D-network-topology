@@ -1,82 +1,86 @@
-// Tests de TCP (src/sim/protocols/tcp.mjs, RST de l'hôte) avec le vrai moteur.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { Topics } from '../src/sim/events.mjs';
+import tcp, { CLIENT_ISN, SERVER_ISN, TcpState } from '../src/sim/protocols/tcp.mjs';
+import { loadSim, play, noteKeys, missingFor } from './helpers.mjs';
 
-import { validateScenario } from '../simulation.mjs';
-import tcp from '../src/sim/protocols/tcp.mjs';
-import { transmissionTime } from '../src/sim/traffic.mjs';
-import { play, readScenario, variant } from './netRun.mjs';
+// Ces tests jouent le scénario « tcp » : ils attendent que toutes ses pièces soient dans le dépôt.
+const skip = missingFor('tcp');
 
-/** Segments TCP émis par les deux bouts (sans les recopies du switch), au format « source TYPE seq/ack/len ». */
-const segments = (run, kinds = ['send', 'drop']) => run.events
-  .filter((e) => kinds.includes(e.type) && e.packet.transport?.protocol === 'tcp' && e.source !== 'sw1')
-  .map((e) => `${e.type === 'drop' ? 'PERDU ' : ''}${e.source} ${e.packet.transport.flags.join('+')} ${e.packet.transport.seq}/${e.packet.transport.ack}/${e.packet.data.length}`);
+const only = (index) => (scenario) => ({ ...scenario, steps: [scenario.steps[index]] });
+/** Segments émis par les deux extrémités (on ignore les recopies du switch). */
+const segments = (events) => events
+  .filter((e) => e.topic === Topics.PACKET_SEND && e.packet.tcp && e.from !== 'sw1')
+  .map((e) => ({ from: e.from, ...e.packet.tcp, flags: e.packet.tcp.flags.join(','), data: e.packet.data }));
 
-test('scenarios/tcp.json : poignée de main, perte, ACK dupliqué, retransmission, fermeture, RST', async () => {
-  const scenario = await readScenario('tcp');
-  assert.deepEqual(validateScenario(scenario).errors, []);
-  const run = await play(scenario);
-  assert.deepEqual(run.steps, scenario.steps.map((step) => step.id));
-  assert.deepEqual(segments(run), [
-    'pc1 SYN 1000/0/0',
-    'srv1 SYN+ACK 5000/1001/0',
-    'pc1 ACK 1001/5001/0',
-    'pc1 ACK 1001/5001/1000',
-    'pc1 ACK 2001/5001/1000', // part normalement…
-    'pc1 PSH+ACK 3001/5001/1000',
-    'PERDU pc1 ACK 2001/5001/1000', // … et disparaît à mi-câble (perte simulée)
-    'srv1 ACK 5001/2001/0', // reçu jusqu'à 2000
-    'srv1 ACK 5001/2001/0', // 3001 arrivé avant 2001 : ACK dupliqué
-    'pc1 ACK 2001/5001/1000', // retransmission du seul segment manquant
-    'srv1 ACK 5001/4001/0', // acquittement cumulatif
-    'pc1 FIN+ACK 4001/5001/0',
-    'srv1 FIN+ACK 5001/4002/0',
-    'pc1 ACK 4002/5002/0',
-    'pc1 SYN 11000/0/0', // deuxième connexion : nouveau port, nouveau numéro initial
-    'PERDU srv1 SYN 11000/0/0', // port 9001 fermé : SYN rejeté par le serveur…
-    'srv1 RST+ACK 0/11001/0', // … qui répond RST
-  ]);
-  const ports = run.events.filter((e) => e.type === 'send' && e.source === 'pc1' && e.packet.type === 'syn').map((e) => e.packet.transport);
-  assert.deepEqual(ports.map((t) => [t.src, t.dst]), [[49152, 9000], [49153, 9001]]);
-  // La retransmission attend le RTO (4 s) après le dernier acquittement qui a fait avancer.
-  const retransmit = run.events.findLast((e) => e.type === 'send' && e.source === 'pc1' && e.packet.transport?.seq === 2001 && e.packet.data.length > 0);
-  const lastProgress = run.events.find((e) => e.type === 'send' && e.source === 'srv1' && e.packet.transport?.ack === 2001);
-  // L'ACK atteint le switch à lastProgress.arrival, repart (émission d'une trame de 64 octets à
-  // 1 Gb/s) et arrive à PC 1 400 ms plus tard : la temporisation repart de là.
-  const ackAtPc1 = lastProgress.arrival + transmissionTime(64, 1000) + 400;
-  assert.ok(Math.abs(retransmit.time - ackAtPc1 - 4000) < 1e-6, String(retransmit.time - ackAtPc1));
+test('TCP : ouverture en trois temps avec les bons numéros', { skip }, async () => {
+  const { events } = await play('tcp', only(0));
+  const [syn, synAck, ack] = segments(events);
+  assert.deepEqual([syn.from, syn.flags, syn.seq, syn.ack], ['pc1', 'SYN', CLIENT_ISN, 0]);
+  assert.deepEqual([synAck.from, synAck.flags, synAck.seq, synAck.ack], ['srv1', 'SYN,ACK', SERVER_ISN, CLIENT_ISN + 1]);
+  assert.deepEqual([ack.from, ack.flags, ack.seq, ack.ack], ['pc1', 'ACK', CLIENT_ISN + 1, SERVER_ISN + 1]);
+  assert.equal(syn.dstPort, 5000);
+  assert.equal(syn.srcPort, 49152);
+  assert.equal(synAck.dstPort, syn.srcPort);
+  assert.ok(noteKeys(events).includes('tcp.established'));
 });
 
-test('sans perte : trois segments acquittés dans l\'ordre, aucune retransmission', async () => {
-  const scenario = variant(await readScenario('tcp'), (s) => { delete s.params.loseSegment; delete s.params.closedPort; });
-  const run = await play(scenario);
-  assert.equal(run.drops.length, 0);
-  const acks = run.events.filter((e) => e.type === 'send' && e.source === 'srv1' && e.packet.type === 'ack').map((e) => e.packet.transport.ack);
-  assert.deepEqual(acks, [2001, 3001, 4001]);
-  assert.ok(!run.steps.includes('tcp-retransmit'));
+test('TCP : les données sont acquittées par « prochain octet attendu »', { skip }, async () => {
+  const { events } = await play('tcp', only(0));
+  const all = segments(events);
+  const data = all.find((s) => s.flags === 'PSH,ACK');
+  const ack = all[all.indexOf(data) + 1];
+  assert.equal(data.data, 'Bonjour SUP\'COM');
+  assert.equal(data.len, 15);
+  assert.equal(data.seq, CLIENT_ISN + 1);
+  assert.deepEqual([ack.from, ack.flags, ack.ack, ack.len], ['srv1', 'ACK', CLIENT_ISN + 1 + 15, 0]);
+  assert.ok(noteKeys(events).includes('tcp.acked'));
 });
 
-test('serveur muet : SYN renvoyé, puis abandon', async () => {
-  const scenario = variant(await readScenario('tcp'), (s) => {
-    s.params.serverIp = '192.168.1.99';
-    delete s.params.closedPort;
-    s.params.rto = 2000;
-    s.steps.push({ id: 'tcp-failed', title: 'Échec', text: 'Pas de réponse.' });
+test('TCP : fermeture en quatre temps, FIN compte pour un octet', { skip }, async () => {
+  const { sim, events } = await play('tcp', only(0));
+  const all = segments(events);
+  const tail = all.slice(-4);
+  assert.deepEqual(tail.map((s) => `${s.from} ${s.flags}`), ['pc1 FIN,ACK', 'srv1 ACK', 'srv1 FIN,ACK', 'pc1 ACK']);
+  assert.equal(tail[1].ack, tail[0].seq + 1);
+  assert.equal(tail[3].ack, tail[2].seq + 1);
+  assert.equal(all.length, 9, '3 (ouverture) + 2 (données) + 4 (fermeture)');
+  const states = [...sim.network.tcpConns.values()].map((conn) => conn.state);
+  assert.deepEqual(states, [TcpState.CLOSED, TcpState.CLOSED]);
+  assert.equal(noteKeys(events).filter((key) => key === 'tcp.closed').length, 2);
+  assert.equal(tcp.table(sim.device('pc1')).rows[0][2], 'CLOSED');
+});
+
+test('TCP : port fermé, le serveur répond RST et rien n\'est établi', { skip }, async () => {
+  const { sim, events } = await play('tcp', only(1));
+  const all = segments(events);
+  assert.deepEqual(all.map((s) => `${s.from} ${s.flags}`), ['pc1 SYN', 'srv1 RST,ACK']);
+  assert.equal(all[1].ack, CLIENT_ISN + 1);
+  const keys = noteKeys(events);
+  assert.ok(keys.includes('tcp.rst') && keys.includes('tcp.refused'));
+  assert.ok(!keys.includes('tcp.established'));
+  assert.equal(sim.device('srv1').tcpConns.size, 0);
+});
+
+test('TCP : une application peut répondre dans le même segment que l\'acquittement', { skip }, async () => {
+  const { sim, events } = await loadSim('tcp', (scenario) => ({ ...scenario, steps: [] }));
+  const pc1 = sim.device('pc1');
+  const srv1 = sim.device('srv1');
+  const got = [];
+  tcp.listen(srv1, 7000, { onData: (conn, data) => ({ reply: { data: data.toUpperCase() } }) });
+  tcp.connect(pc1, { dst: '192.168.1.20', port: 7000 }, {
+    onOpen: (conn) => tcp.send(conn, 'ping'),
+    onData: (conn, data) => { got.push(data); return { close: true }; },
   });
-  const run = await play(scenario);
-  // Aucune MAC pour 192.168.1.99 : les SYN restent en attente ARP puis sont perdus.
-  assert.ok(run.steps.includes('tcp-failed'));
-});
-
-test('describe : séquence, acquittement, fenêtre, données', () => {
-  const fields = tcp.describe({ id: 'p1', protocol: 'tcp', type: 'data', eth: null, ip: { src: '1.1.1.1', dst: '2.2.2.2', ttl: 64 },
-    transport: { protocol: 'tcp', src: 49152, dst: 9000, flags: ['ACK'], seq: 1001, ack: 5001, window: 8000 },
-    data: { length: 1000, part: 1, parts: 3, message: { name: 'rapport.txt', size: 3000 } } });
-  const value = (field) => fields.find((f) => f.field === field).value;
-  assert.equal(value('Numéro de séquence'), '1001');
-  assert.equal(value('Numéro d\'acquittement'), '5001');
-  assert.equal(value('Segment'), '1 sur 3');
-  assert.equal(value('Fichier'), 'rapport.txt (3000 octets)');
-  const syn = tcp.describe({ id: 'p2', protocol: 'tcp', type: 'syn', eth: null, ip: null, transport: { protocol: 'tcp', src: 1, dst: 2, flags: ['SYN'], seq: 1000, ack: 0 }, data: { length: 0 } });
-  assert.equal(syn.find((f) => f.field === 'Numéro d\'acquittement').value, '—', 'sans ACK, le champ n\'a pas de sens');
+  sim.engine.runToEnd();
+  assert.deepEqual(got, ['PING']);
+  const flags = segments(events).map((s) => `${s.from} ${s.flags}`);
+  assert.deepEqual(flags, [
+    'pc1 SYN', 'srv1 SYN,ACK', 'pc1 ACK',
+    'pc1 PSH,ACK', 'srv1 PSH,ACK',
+    'pc1 FIN,ACK', 'srv1 ACK', 'srv1 FIN,ACK', 'pc1 ACK',
+  ]);
+  const reply = segments(events)[4];
+  assert.equal(reply.ack, CLIENT_ISN + 1 + 4, 'la réponse acquitte les 4 octets reçus');
+  assert.equal(tcp.describe({ tcp: { srcPort: 1, dstPort: 2, flags: ['SYN'], seq: 5, ack: 0, len: 0 } })[4].value, '—');
 });

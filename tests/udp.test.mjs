@@ -1,42 +1,48 @@
-// Tests d'UDP (src/sim/protocols/udp.mjs, ports et erreurs de la pile) avec le vrai moteur.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-
-import { validateScenario } from '../simulation.mjs';
+import { Topics } from '../src/sim/events.mjs';
 import udp from '../src/sim/protocols/udp.mjs';
-import { play, readScenario, variant } from './netRun.mjs';
+import { loadSim, play, sends, noteKeys, missingFor } from './helpers.mjs';
 
-test('scenarios/udp.json : datagrammes livrés sans réponse, port fermé → ICMP port inaccessible', async () => {
-  const scenario = await readScenario('udp');
-  assert.deepEqual(validateScenario(scenario).errors, []);
-  const run = await play(scenario);
-  assert.deepEqual(run.steps, scenario.steps.map((step) => step.id));
-  const datagrams = run.events.filter((e) => e.type === 'send' && e.source === 'pc1' && e.packet.protocol === 'udp');
-  assert.deepEqual(datagrams.map((e) => e.packet.transport), [
-    { protocol: 'udp', src: 49152, dst: 514 },
-    { protocol: 'udp', src: 49153, dst: 514 },
-    { protocol: 'udp', src: 49154, dst: 5000 },
-  ], 'un port éphémère par envoi, à partir de 49152');
-  // Aucun accusé de réception : le serveur n'émet rien vers le port 514 côté client.
-  assert.equal(run.events.filter((e) => e.type === 'send' && e.source === 'srv1' && e.packet.protocol === 'udp').length, 0);
-  assert.deepEqual(run.drops.map((d) => `${d.source}: ${d.reason}`), ['srv1: port UDP 5000 fermé']);
-  const error = run.events.find((e) => e.type === 'send' && e.packet.type === 'unreachable').packet;
-  assert.equal(error.data.code, 'port');
-  assert.equal(error.data.original.dstPort, 5000);
-  assert.deepEqual([error.ip.src, error.ip.dst], ['192.168.1.50', '192.168.1.10']);
+// Ces tests jouent le scénario « udp » : ils attendent que toutes ses pièces soient dans le dépôt.
+const skip = missingFor('udp');
+
+const only = (index) => (scenario) => ({ ...scenario, steps: [scenario.steps[index]] });
+
+test('UDP : un datagramme vers un port ouvert, et rien en retour', { skip }, async () => {
+  const { sim, events } = await play('udp', only(0));
+  const lines = sends(events, sim).filter((line) => line.includes('UDP'));
+  assert.deepEqual(lines, ['PC1>SW1 UDP 49152 → 5005', 'SW1>SRV1 UDP 49152 → 5005']);
+  const packet = events.find((e) => e.topic === Topics.PACKET_SEND && e.packet.udp).packet;
+  assert.deepEqual(packet.udp, { srcPort: 49152, dstPort: 5005, length: 8 + 'temperature=21'.length });
+  assert.equal(packet.ip.proto, 'UDP');
+  assert.equal(packet.data, 'temperature=21');
+  assert.ok(noteKeys(events).includes('udp.delivered'));
+  assert.equal(sends(events, sim).some((line) => line.startsWith('SRV1>') && !line.includes('ARP')), false, 'le serveur ne renvoie rien');
 });
 
-test('sans service déclaré, même le port 514 est fermé', async () => {
-  const scenario = variant(await readScenario('udp'), (s) => { delete s.devices.find((d) => d.id === 'srv1').services; s.params.closedPort = undefined; });
-  const run = await play(scenario);
-  assert.equal(run.drops.length, 2);
-  assert.ok(run.drops.every((d) => d.reason === 'port UDP 514 fermé'));
+test('UDP : port fermé, le datagramme est détruit et ICMP prévient l\'émetteur', { skip }, async () => {
+  const { sim, events } = await play('udp', only(1));
+  assert.ok(sends(events, sim).includes('SW1>PC1 ICMP Destination Unreachable (port)'));
+  assert.ok(events.some((e) => e.topic === Topics.PACKET_DROP && e.device === 'srv1'));
+  const error = events.find((e) => e.topic === Topics.PACKET_SEND && e.packet.icmp).packet;
+  assert.equal(error.icmp.type, 3);
+  assert.equal(error.icmp.code, 3);
+  assert.ok(noteKeys(events).includes('icmp.errorReceived'));
 });
 
-test('describe : protocole de transport, ports et contenu', () => {
-  const fields = udp.describe({ id: 'p1', protocol: 'udp', type: 'datagram', eth: null, ip: { src: '1.1.1.1', dst: '2.2.2.2', ttl: 64 },
-    transport: { protocol: 'udp', src: 49152, dst: 514 }, data: { sequence: 1, message: 'mesure n°1' } });
-  assert.equal(fields.find((f) => f.field === 'Protocole' && f.layer === 'Transport').value, 'UDP');
-  assert.equal(fields.find((f) => f.field === 'Port destination').value, '514');
-  assert.equal(fields.find((f) => f.field === 'Contenu').value, 'mesure n°1');
+test('UDP : les ports temporaires se suivent, une application peut s\'abonner à un port', { skip }, async () => {
+  const { sim, events } = await loadSim('udp', (scenario) => ({ ...scenario, steps: [] }));
+  const pc1 = sim.device('pc1');
+  const pc2 = sim.device('pc2');
+  const received = [];
+  udp.bind(pc2, 7000, (packet) => { received.push(packet.data); });
+  udp.send(pc1, { dst: '192.168.1.11', dstPort: 7000, data: 'un' });
+  udp.send(pc1, { dst: '192.168.1.11', dstPort: 7000, data: 'deux' });
+  sim.engine.runToEnd();
+  assert.deepEqual(received, ['un', 'deux']);
+  const ports = events.filter((e) => e.topic === Topics.PACKET_SEND && e.packet.udp && e.from === 'pc1').map((e) => e.packet.udp.srcPort);
+  assert.deepEqual(ports, [49152, 49153]);
+  assert.equal(udp.describe({ udp: { srcPort: 1, dstPort: 2, length: 9 } }).length, 3);
+  assert.deepEqual(udp.describe({}), []);
 });

@@ -1,249 +1,225 @@
-import * as THREE from '../../vendor/three/build/three.webgpu.js';
-import { OrbitControls } from '../../vendor/three/examples/jsm/controls/OrbitControls.js';
-import { createDeviceFactory, createGenerationTracker } from './factory.mjs';
-import { createLinkLayer } from './links.mjs';
-import { createLabelLayer } from './labels.mjs';
-import { nearestOnRay, normalizePickRay } from './picking.mjs';
-import { BACKEND, createRenderer, extraSessionFeatures } from './renderers.mjs';
-import { prepareXRSession } from './xrBridge.mjs';
-import { normalizeTopology } from './topology.mjs';
-import { frameDelta, topologyBounds, vrPlacement } from './vrLayout.mjs';
+// Scène 3D : moteur de rendu, caméra, éclairage et ombres, qualité, sol et navigation.
+//
+// Éclairage (voir docs/rendu-3d.md) : environnement HDR calculé (environment.mjs) pour la
+// lumière indirecte et les reflets, réglage de tonalité « neutre », un « soleil » qui porte
+// les ombres. La carte d'ombre est figée et recalculée à la demande (invalidateShadows).
+// Qualité Auto / Basse / Haute : quality.mjs.
+//
+// Moteur (voir docs/choix-moteur-rendu.md) : WebGPURenderer de Three.js, en WebGPU SEULEMENT,
+// à l'écran comme en VR (src/xr/gpuBridge.mjs). Sans WebGPU, la scène ne s'affiche pas : un
+// message explique quels navigateurs conviennent (src/render/index.mjs). Pas de secours WebGL.
+// La navigation (OrbitControls) fonctionne à la souris et au doigt :
+//   - glisser : tourner — molette ou pincement : zoomer — clic droit ou deux doigts : déplacer.
 
-const VALID_HIGHLIGHTS=new Set(['selected','active','error','normal']);
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.mjs';
+import { readQualitySetting, storeQualitySetting, resolveQuality, qualityPreset } from './quality.mjs';
+import { environmentPixels, AMBIENCES } from './environment.mjs';
+import { requireWebGPU, WebGPUUnavailableError } from './webgpu.mjs';
 
-export function resolveDeviceId(object,boundary=null){
- for(let current=object;current&&current!==boundary;current=current.parent)if(current.userData?.deviceId)return current.userData.deviceId;
- return null;
+export { requireWebGPU, WebGPUUnavailableError };
+
+export const BACKGROUND = 0x0b1220;
+
+/** Panorama lumineux (voir environment.mjs) rangé dans une texture HDR en demi-flottants. */
+function environmentTexture(kind) {
+  const { data, width, height } = environmentPixels(kind);
+  const half = new Uint16Array(data.length);
+  for (let i = 0; i < data.length; i += 1) half[i] = THREE.DataUtils.toHalfFloat(data[i]);
+  const texture = new THREE.DataTexture(half, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
-/**
- * Lancer de rayon détaillé : équipement le plus proche touché par le rayon, avec le point d'impact.
- * Sert au pôle xr pour arrêter le rayon de la manette sur sa cible.
- * @returns {{ id: string, point: { x: number, y: number, z: number }, distance: number } | null}
- */
-export function pickHitFromObjects(raycaster,objects,origin,direction,boundary=null){
- const ray=normalizePickRay(origin,direction);for(const object of objects)object.updateWorldMatrix(true,true);
- raycaster.set(new THREE.Vector3(ray.origin.x,ray.origin.y,ray.origin.z),new THREE.Vector3(ray.direction.x,ray.direction.y,ray.direction.z));
- for(const hit of raycaster.intersectObjects(objects,true)){
-  if(hit.object.userData?.isHighlight)continue;const id=resolveDeviceId(hit.object,boundary);
-  if(id)return {id,point:{x:hit.point.x,y:hit.point.y,z:hit.point.z},distance:hit.distance};
- }
- return null;
-}
-
-/** Internal testable picker used by the public scene handle. Intersections are nearest-first. */
-export function pickDeviceFromObjects(raycaster,objects,origin,direction,boundary=null){
- return pickHitFromObjects(raycaster,objects,origin,direction,boundary)?.id??null;
-}
-
-/**
- * Crée la scène 3D dans `container` (asynchrone : WebGPURenderer s'initialise avant le premier rendu).
- * Rendu 100 % WebGPU, en mode classique comme en VR (voir renderers.mjs et xrBridge.mjs).
- * Lève WebGPUUnavailableError si le navigateur ne fournit pas WebGPU.
- * GLBs upgrade immediate fallbacks asynchronously.
- */
-export async function initScene(container,{onDeviceClick=()=>{},onPacketClick=()=>{},onDeviceMove=()=>{},onGroundClick=()=>{},background=0x0b1323}={}) {
- if(!container || typeof container.appendChild!=='function')throw new TypeError('A DOM container is required');
- const pixelRatio=Math.min(globalThis.devicePixelRatio||1,2);
- const renderer=await createRenderer({pixelRatio});
- const scene = new THREE.Scene(); scene.background=new THREE.Color(background);
- const camera=new THREE.PerspectiveCamera(48,1,0.1,1000); camera.position.set(10,12,17);
- scene.add(new THREE.HemisphereLight(0xdceaff,0x17233d,2.25));
- const key=new THREE.DirectionalLight(0xffffff,2);key.position.set(8,15,10);scene.add(key);
- // world regroupe sol et topologie : en VR on le réduit et on le place devant l'utilisateur.
- const world=new THREE.Group();world.name='World';scene.add(world);
- const floor=new THREE.GridHelper(40,40,0x42617c,0x203247);floor.position.y=-0.06;world.add(floor);
- const content=new THREE.Group();content.name='Topology';world.add(content);
- const factory=createDeviceFactory(),generations=createGenerationTracker(),deviceMeshes=new Map(),highlightModes=new Map();
- let model={devices:[],links:[]},linkLayer=null,labelLayer=null,disposed=false,ready=Promise.resolve([]);
- const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
- let downPoint=null;
-
- /** Rendu de la session VR en cours : { backend, path } (voie native ou pont émulateur) ; null hors session. */
- let xrRendering=null;
- const controls=new OrbitControls(camera,renderer.domElement);
- controls.enableDamping=true;controls.dampingFactor=.08;controls.minDistance=3;controls.maxDistance=80;
- controls.maxPolarAngle=Math.PI*.49;
-
- // --- VR : la topologie devient une maquette posée devant l'utilisateur (voir vrLayout.mjs) ---
- let vrAnchor=null,eyeHeightKnown=false;
- // Pendant la session, Three.js recopie la pose du casque dans la caméra : on garde la vue
- // classique (position, orientation, cible des contrôles) pour la rendre à la sortie.
- let savedView=null;
- const saveView=()=>{savedView={position:camera.position.clone(),quaternion:camera.quaternion.clone(),scale:camera.scale.clone(),target:controls.target.clone()};};
- const restoreView=()=>{
-  if(!savedView)return;
-  camera.position.copy(savedView.position);camera.quaternion.copy(savedView.quaternion);camera.scale.copy(savedView.scale);controls.target.copy(savedView.target);
-  camera.updateMatrixWorld(true);savedView=null;controls.update();
- };
- const placeForVR=(eyeHeight)=>{
-  const placement=vrPlacement(topologyBounds(model.devices),eyeHeight);
-  world.scale.setScalar(placement.scale);world.position.set(placement.position.x,placement.position.y,placement.position.z);vrAnchor=placement.anchor;
- };
- const onXRStart=()=>{eyeHeightKnown=false;placeForVR();floor.visible=false;};
- const onXREnd=()=>{
-  vrAnchor=null;xrRendering=null;world.scale.setScalar(1);world.position.set(0,0,0);floor.visible=true;restoreView();lastFrameTime=null;resize();
- };
-
- const resize=()=>{if(disposed||renderer.xr.isPresenting)return; // en VR, la taille du rendu est celle du casque
-  const width=Math.max(container.clientWidth||640,1),height=Math.max(container.clientHeight||420,1);camera.aspect=width/height;camera.updateProjectionMatrix();renderer.setSize(width,height,false);};
- const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(resize):null;observer?.observe(container);globalThis.addEventListener?.('resize',resize);
-
- const clearTopology=()=>{
-  generations.next();linkLayer?.dispose();labelLayer?.dispose();linkLayer=null;labelLayer=null;
-  for(const root of deviceMeshes.values()){factory.setHighlight(root,'normal');content.remove(root);}deviceMeshes.clear();highlightModes.clear();
-  for(const child of [...content.children])content.remove(child);
- };
- const refreshLayers=()=>{linkLayer?.refresh();labelLayer?.refresh();};
- const replaceDevice=(device,next,token)=>{
-  if(!next||disposed||!generations.isCurrent(token))return false;const previous=deviceMeshes.get(device.id);if(previous){factory.setHighlight(previous,'normal');content.remove(previous);}
-  const mode=highlightModes.get(device.id);if(mode)factory.setHighlight(next,mode);deviceMeshes.set(device.id,next);content.add(next);refreshLayers();return true;
- };
-
- // --- Boucle d'animation unique ---
- // renderer.setAnimationLoop appelle `frame` à chaque image : par requestAnimationFrame de la
- // fenêtre en mode classique, par XRSession.requestAnimationFrame pendant une session immersive
- // (celui de la fenêtre est alors suspendu). `time` est l'horodatage de l'image (ms) et
- // `xrFrame` l'objet XRFrame de la session, absent en mode classique.
- // Les abonnés (onFrame) reçoivent la durée écoulée : c'est ainsi que l'horloge de la simulation
- // (app.sim.tick, branché dans index.mjs) avance aussi en VR, et que le pôle xr lit les poses.
- const frameListeners=new Set();let lastFrameTime=null;
- const frame=(time,xrFrame)=>{
-  if(disposed)return;
-  const delta=frameDelta(lastFrameTime,time);lastFrameTime=time;
-  const presenting=renderer.xr.isPresenting;
-  // Espace de référence de la session ('local-floor' : origine au sol, y vers le haut, en mètres).
-  const referenceSpace=presenting?renderer.xr.getReferenceSpace():null;
-  if(presenting&&xrFrame&&referenceSpace&&!eyeHeightKnown){
-   // Pose du casque dans l'espace de référence : sa hauteur règle celle de la maquette
-   // (utilisateur debout ou assis). Null tant que le suivi n'a pas démarré : on réessaie.
-   const viewerPose=xrFrame.getViewerPose(referenceSpace);
-   if(viewerPose){eyeHeightKnown=true;placeForVR(viewerPose.transform.position.y);}
+export async function createScene(container) {
+  await requireWebGPU();
+  const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.xr.enabled = true; // la session VR est gérée par src/xr/ ; à activer avant init()
+  // init() est asynchrone : il ouvre la carte graphique. Si WebGPU échoue malgré tout à ce stade,
+  // Three.js passerait de lui-même sur son moteur WebGL : on le refuse (application 100 % WebGPU).
+  await renderer.init();
+  if (renderer.backend.isWebGPUBackend !== true) {
+    renderer.dispose();
+    throw new WebGPUUnavailableError('init');
   }
-  const info={time,delta,xrFrame:xrFrame??null,referenceSpace,presenting};
-  for(const listener of [...frameListeners]){try{listener(info);}catch(error){console.error('Abonné à la boucle de rendu en échec :',error);}}
-  if(!presenting)controls.update();
-  renderer.render(scene,camera);
- };
+  const backend = 'webgpu';
+  console.info('[rendu] moteur : WebGPU');
+  const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  // Lumière physique : les valeurs HDR (dalles, reflets) sont ramenées à l'écran par un
+  // réglage de tonalité « neutre », qui respecte les teintes (les couleurs des protocoles).
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.domElement.style.touchAction = 'none';
+  container.appendChild(renderer.domElement);
 
- // --- Mode « Construire » (phase 7) : glisser un équipement sur le sol, toucher le sol pour placer ---
- let editMode=false,drag=null;const groundPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0),groundHit=new THREE.Vector3();
- const aim=(e)=>{const rect=renderer.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return false;pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);raycaster.setFromCamera(pointer,camera);return true;};
- /** Point du sol sous le pointeur (coordonnées de la topologie, arrondies à 0,5), ou null. */
- const groundAt=(e)=>{if(!aim(e)||!raycaster.ray.intersectPlane(groundPlane,groundHit))return null;const snap=v=>Math.round(v*2)/2;return {x:snap(groundHit.x),z:snap(groundHit.z)};};
- const deviceAt=(e)=>{if(!aim(e))return null;const hit=raycaster.intersectObjects([...deviceMeshes.values()],true).find(item=>!item.object.userData?.isHighlight);return hit?resolveDeviceId(hit.object,content):null;};
- const startDrag=e=>{
-  if(!editMode||disposed||renderer.xr.isPresenting)return;const id=deviceAt(e);if(!id)return;
-  const root=deviceMeshes.get(id);drag={id,root,pointerId:e.pointerId,from:root.position.clone(),moved:false};
-  controls.enabled=false; // la caméra ne tourne pas pendant qu'on déplace un équipement
-  renderer.domElement.setPointerCapture?.(e.pointerId);
- };
- const moveDrag=e=>{
-  if(!drag||e.pointerId!==drag.pointerId)return;
-  if(!drag.moved&&downPoint&&Math.hypot(e.clientX-downPoint.x,e.clientY-downPoint.y)<=6)return;
-  const at=groundAt(e);if(!at)return;drag.moved=true;drag.root.position.set(at.x,drag.root.position.y,at.z);refreshLayers();
- };
- const endDrag=(e,cancelled=false)=>{
-  if(!drag)return false;const current=drag;drag=null;controls.enabled=true;renderer.domElement.releasePointerCapture?.(current.pointerId);
-  if(!current.moved)return false;
-  if(cancelled){current.root.position.copy(current.from);refreshLayers();return true;}
-  onDeviceMove(current.id,{x:current.root.position.x,y:current.root.position.y,z:current.root.position.z});return true;
- };
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(BACKGROUND);
+  const environments = {};
+  const environment = (kind) => (environments[kind] ||= environmentTexture(kind));
 
- const click=e=>{
-  if(endDrag(e))return;
-  if(disposed||!downPoint||Math.hypot(e.clientX-downPoint.x,e.clientY-downPoint.y)>6)return;if(!aim(e))return;
-  // Un paquet en vol devant un équipement est prioritaire (groupe « packets » de packetAnimator.mjs).
-  const packets=world.getObjectByName('packets');const packetHit=packets?raycaster.intersectObjects(packets.children,false)[0]:null;
-  if(Number.isInteger(packetHit?.object.userData?.eventId)){onPacketClick(packetHit.object.userData.eventId,packetHit.object.userData);return;}
-  const hit=raycaster.intersectObjects([...deviceMeshes.values()],true).find(item=>!item.object.userData?.isHighlight);const id=hit&&resolveDeviceId(hit.object,content);if(id)onDeviceClick(id,model.devices.find(device=>device.id===id));
-  else if(editMode){const at=groundAt(e);if(at)onGroundClick({x:at.x,y:0,z:at.z});}
- };
- // En capture : appelé avant OrbitControls, qui ne démarre donc pas de rotation pendant un glisser.
- const down=e=>{downPoint={x:e.clientX,y:e.clientY};startDrag(e);};
- const cancel=e=>{endDrag(e,true);};
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
+  camera.position.set(0, 12, 16);
 
- const canvas=renderer.domElement;
- canvas.addEventListener('pointerdown',down,{capture:true});canvas.addEventListener('pointerup',click);canvas.addEventListener('pointermove',moveDrag);canvas.addEventListener('pointercancel',cancel);
- renderer.xr.addEventListener('sessionstart',onXRStart);renderer.xr.addEventListener('sessionend',onXREnd);
- container.appendChild(canvas);
- renderer.setAnimationLoop(frame);
- resize();
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.maxPolarAngle = Math.PI / 2 - 0.05; // ne pas passer sous le sol
+  controls.minDistance = 3;
+  controls.maxDistance = 80;
 
- return {
-  loadTopology(data){
-   if(disposed)throw new Error('Renderer disposed');const next=normalizeTopology(data);clearTopology();model=next;const token=generations.current;
-   for(const device of next.devices){const root=factory.createFallback(device);deviceMeshes.set(device.id,root);content.add(root);}
-   linkLayer=createLinkLayer(next.links,deviceMeshes);labelLayer=createLabelLayer(next.devices,deviceMeshes);content.add(linkLayer.group,labelLayer.group);
-   if(renderer.xr.isPresenting){eyeHeightKnown=false;placeForVR();} // nouvelle topologie en VR : on recadre la maquette
-   const pending=next.devices.map(device=>factory.loadModel(device).then(root=>replaceDevice(device,root,token)));ready=Promise.allSettled(pending);return {devices:next.devices.length,links:next.links.length};
-  },
-  whenReady(){return ready;},
-  /**
-   * Mode « Construire » (phase 7) : un équipement se déplace en le glissant (onDeviceMove à la fin),
-   * un clic sur le sol vide appelle onGroundClick avec le point visé.
-   */
-  setEditMode(on){editMode=Boolean(on);if(!editMode&&drag)endDrag(null,true);return editMode;},
-  isEditMode(){return editMode;},
-  /** Couleur des liens selon leur charge (phase 5) : { idLien: utilisation 0..1 }. */
-  setLinkLoads(loads){if(disposed)return false;linkLayer?.setLoads(loads);return Boolean(linkLayer);},
-  /** Met un lien en évidence (phase 6, recommandations) ; null : aucun. Renvoie false si le lien est inconnu. */
-  highlightLink(id){if(disposed)return false;return linkLayer?.highlight(id??null)??false;},
-  pickDevice(origin,direction){if(disposed)throw new Error('Renderer disposed');return pickDeviceFromObjects(raycaster,[...deviceMeshes.values()],origin,direction,content);},
-  /**
-   * Comme pickDevice, avec le point d'impact et la distance (rayon des manettes VR).
-   * options.tolerance (en unités de la topologie) : si le rayon ne touche aucun équipement, on
-   * accepte celui dont le centre ou l'étiquette est le plus près du rayon, dans cette limite.
-   */
-  pickDeviceHit(origin,direction,{tolerance=0}={}){
-   if(disposed)throw new Error('Renderer disposed');
-   const exact=pickHitFromObjects(raycaster,[...deviceMeshes.values()],origin,direction,content);if(exact||!(tolerance>0))return exact;
-   const targets=[],position=new THREE.Vector3();
-   for(const [id,root] of deviceMeshes){root.updateWorldMatrix(true,false);root.getWorldPosition(position);position.y+=(root.userData.bounds?.y??1)*world.scale.y/2;targets.push({id,x:position.x,y:position.y,z:position.z});}
-   for(const [id,sprite] of labelLayer?.labels??[]){sprite.updateWorldMatrix(true,false);sprite.getWorldPosition(position);targets.push({id,x:position.x,y:position.y,z:position.z});}
-   return nearestOnRay(normalizePickRay(origin,direction),targets,tolerance*world.scale.x);
-  },
-  /**
-   * Abonne une fonction à la boucle d'animation (mode classique et VR).
-   * listener({ time, delta, xrFrame, referenceSpace, presenting }) ; renvoie le désabonnement.
-   */
-  onFrame(listener){if(typeof listener!=='function')throw new TypeError('onFrame: function expected');frameListeners.add(listener);return()=>{frameListeners.delete(listener);};},
-  /** Centre et taille de la maquette pendant une session VR ({ x, y, z, width, depth } en mètres), sinon null. */
-  getVRAnchor(){return vrAnchor?{...vrAnchor}:null;},
-  highlightDevice(id,mode='selected'){if(disposed)throw new Error('Renderer disposed');if(!VALID_HIGHLIGHTS.has(mode))throw new TypeError(`Invalid highlight mode ${mode}`);const root=deviceMeshes.get(id);if(!root)return false;factory.setHighlight(root,mode);if(mode==='normal')highlightModes.delete(id);else highlightModes.set(id,mode);return true;},
-  getDevice(id){return model.devices.find(device=>device.id===id)||null;},
-  listDevices(){return model.devices.map(device=>({...device,position:{...device.position}}));},
-  focusDevice(id){const root=deviceMeshes.get(id);if(!root)return false;controls.target.copy(root.position);controls.update();return true;},
-  resetView(){camera.position.set(10,12,17);controls.target.set(0,0,0);controls.update();},
-  resize,
-  /** Fonctionnalités de session à demander en plus : « webgpu » (voie native de la VR en WebGPU). */
-  xrSessionFeatures(){return extraSessionFeatures();},
-  /**
-   * Démarre l'affichage dans une session WebXR déjà ouverte (pôle xr), toujours en WebGPU :
-   * XRGPUBinding du navigateur, ou pont de l'émulateur (xrBridge.mjs). Lève une erreur si le
-   * navigateur ne permet pas la VR en WebGPU.
-   */
-  async startXR(session){
-   if(disposed)throw new Error('Renderer disposed');
-   const path=prepareXRSession(session);
-   saveView();
-   xrRendering={backend:BACKEND,path};
-   try{await renderer.xr.setSession(session);}
-   catch(error){xrRendering=null;restoreView();throw error;}
-  },
-  isPresenting(){return renderer.xr.isPresenting;},
-  /** Le renderer WebGPU de la scène (le même pendant toute la vie de la page). */
-  getRenderer(){return renderer;},
-  /** Espace de référence de la session VR en cours, sinon null. */
-  getReferenceSpace(){return renderer.xr.isPresenting?renderer.xr.getReferenceSpace():null;},
-  /**
-   * Rendu effectivement utilisé, pour le statut affiché :
-   * { classic: 'WebGPU', xr: { backend: 'WebGPU', path: 'natif' | 'pont émulateur' } | null }.
-   */
-  getRenderingInfo(){return {classic:BACKEND,xr:xrRendering?{...xrRendering}:null};},
-  scene,
-  camera,
-  world,
-  dispose(){if(disposed)return;disposed=true;generations.dispose();renderer.setAnimationLoop(null);canvas.removeEventListener('pointerdown',down,{capture:true});canvas.removeEventListener('pointerup',click);canvas.removeEventListener('pointermove',moveDrag);canvas.removeEventListener('pointercancel',cancel);renderer.xr.removeEventListener('sessionstart',onXRStart);renderer.xr.removeEventListener('sessionend',onXREnd);frameListeners.clear();observer?.disconnect();globalThis.removeEventListener?.('resize',resize);controls.dispose();linkLayer?.dispose();labelLayer?.dispose();for(const root of deviceMeshes.values())factory.setHighlight(root,'normal');deviceMeshes.clear();content.clear();factory.dispose();floor.geometry.dispose();(Array.isArray(floor.material)?floor.material:[floor.material]).forEach(material=>material.dispose());renderer.dispose();renderer.domElement.remove();},
- };
+  // Éclairage : l'environnement (environment.mjs) donne la lumière indirecte et les reflets ;
+  // une lumière douce du ciel et un « soleil » qui porte les ombres complètent.
+  const hemisphere = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.35);
+  scene.add(hemisphere);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+  sun.position.set(6, 14, 8);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  // La carte d'ombre n'est pas recalculée à chaque image : seulement quand la scène bouge
+  // (voir invalidateShadows). Les paquets ne portent pas d'ombre.
+  sun.shadow.autoUpdate = false;
+  scene.add(sun, sun.target);
+
+  // Tout ce qui appartient à la topologie vit dans `world` : en VR, on réduit et on
+  // déplace ce seul groupe pour poser le réseau devant l'utilisateur.
+  const world = new THREE.Group();
+  scene.add(world);
+
+  // Vue classique : un socle sombre et satiné, plus clair au centre, qui se fond dans le fond
+  // (aucun bord visible) ; une grille discrète pour lire les distances ; un léger brouillard
+  // de profondeur. Grille, socle et ombres portées se masquent ensemble (laboratoire, VR).
+  scene.fog = new THREE.Fog(BACKGROUND, 45, 120);
+  const grid = new THREE.GridHelper(60, 60, 0x3b6fd4, 0x22344f);
+  grid.material.transparent = true;
+  grid.material.opacity = 0.28;
+  grid.material.toneMapped = false;
+  grid.material.depthWrite = false;
+  world.add(grid);
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = baseCanvas.height = 256;
+  const paint = baseCanvas.getContext('2d');
+  const glow = paint.createRadialGradient(128, 128, 0, 128, 128, 128);
+  glow.addColorStop(0, '#16223a');
+  glow.addColorStop(0.55, '#0f182b');
+  glow.addColorStop(1, '#0b1220');
+  paint.fillStyle = glow;
+  paint.fillRect(0, 0, 256, 256);
+  const baseMap = new THREE.CanvasTexture(baseCanvas);
+  baseMap.colorSpace = THREE.SRGBColorSpace;
+  const base = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshStandardMaterial({
+    map: baseMap, roughness: 0.7, metalness: 0, envMapIntensity: 0.35,
+  }));
+  base.rotation.x = -Math.PI / 2;
+  base.position.y = -0.006;
+  base.receiveShadow = true;
+  base.raycast = () => {};
+  grid.add(base);
+  // Sol invisible qui ne montre que les ombres portées, sous la grille (vue classique).
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.38 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.002;
+  ground.receiveShadow = true;
+  ground.raycast = () => {};
+  grid.add(ground); // masqué avec la grille (laboratoire, VR)
+
+  // --- Ambiance (vue classique ou laboratoire) et ombres
+  let ambience = 'studio';
+  function setAmbience(kind) {
+    ambience = AMBIENCES[kind] ? kind : 'studio';
+    const preset = AMBIENCES[ambience];
+    scene.environment = environment(ambience);
+    scene.environmentIntensity = preset.environment;
+    hemisphere.intensity = preset.hemisphere;
+    sun.intensity = preset.sun;
+    sun.color.setHex(preset.sunColor);
+    invalidateShadows();
+  }
+
+  const shadowBox = new THREE.Box3();
+  /** Cadre la lumière qui porte les ombres sur une boîte (coordonnées de la scène). */
+  function fitShadows(box) {
+    if (box.isEmpty()) return;
+    shadowBox.copy(box);
+    const center = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1);
+    const direction = new THREE.Vector3(...AMBIENCES[ambience].sunDirection).normalize();
+    sun.target.position.copy(center);
+    sun.position.copy(center).addScaledVector(direction, radius * 2 + 5);
+    const cam = sun.shadow.camera;
+    cam.left = -radius; cam.right = radius; cam.top = radius; cam.bottom = -radius;
+    cam.near = 0.1;
+    cam.far = radius * 4 + 10;
+    cam.updateProjectionMatrix();
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
+    invalidateShadows();
+  }
+
+  /** Demande de recalculer la carte d'ombre à la prochaine image. */
+  function invalidateShadows() { sun.shadow.needsUpdate = true; }
+
+  // --- Qualité (quality.mjs)
+  const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+  let quality = { setting: readQualitySetting({ search: window.location.search, storage }), level: 'low' };
+  function applyQuality(setting = quality.setting, { remember = false } = {}) {
+    const level = resolveQuality(setting, { coarse });
+    const preset = qualityPreset(level);
+    quality = { setting, level };
+    if (remember) storeQualitySetting(setting, storage);
+    renderer.shadowMap.enabled = preset.shadows;
+    sun.castShadow = preset.shadows;
+    ground.visible = preset.shadows;
+    if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
+      sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    }
+    // Au-delà de 1,5 sur un petit écran, le coût en pixels dépasse le gain visuel.
+    if (!renderer.xr.isPresenting) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap));
+    invalidateShadows();
+    console.info(`[rendu] qualité : ${setting} → ${level}`);
+    return { ...quality };
+  }
+  applyQuality();
+  setAmbience('studio');
+
+  function resize() {
+    if (renderer.xr.isPresenting) return; // en VR, la taille est imposée par le casque
+    const width = container.clientWidth || 1;
+    const height = container.clientHeight || 1;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(container);
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 250));
+  resize();
+
+  /** Cadre la caméra sur une boîte englobante (la topologie). */
+  function frame(box) {
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z * 1.6, 8);
+    // Écran étroit ou en portrait (téléphone tenu droit) : il faut reculer pour garder
+    // toute la largeur, équipements et étiquettes des extrémités compris.
+    const narrow = camera.aspect < 1.25 ? 1.25 / camera.aspect : 1;
+    const distance = (span + 3) * 0.85 * Math.min(narrow, 2.8);
+    controls.target.copy(center);
+    camera.position.set(center.x, distance * 0.8, center.z + distance);
+    controls.update();
+  }
+
+  return {
+    renderer, backend, scene, camera, controls, world, grid, resize, frame,
+    setAmbience, fitShadows, invalidateShadows, applyQuality,
+    /** { setting, level, auto } — auto : le niveau que « Auto » choisit sur cet appareil. */
+    get quality() { return { ...quality, auto: resolveQuality('auto', { coarse }) }; },
+    get ambience() { return ambience; },
+  };
 }

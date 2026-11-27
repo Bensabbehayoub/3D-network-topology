@@ -1,178 +1,102 @@
-// Ramy (S2) : sélection d'un équipement de la topologie.
+// Sélection d'un objet 3D au clic ou au toucher.
 //
-// Pas de lancer de rayon ici : le pôle render (Aziz) le fait déjà au clic ou au toucher et émet
-// l'évènement 'topology:device-selected' ({ detail: { id, device } }) sur l'élément #scene.
-// Le pôle xr (Ayoub) appelle app.ui.select(id) après son propre lancer de rayon en VR.
-//
-// Ce module tient l'état « quel équipement est sélectionné » et prévient les abonnés
-// (panneau d'infos, tâche 19). La surbrillance passe par app.render.highlightDevice(id, mode).
-//
-// Découpage pour les tests sous Node (pas de DOM) :
-//   createSelection()  état de la sélection et abonnés (pur, aucune dépendance)
-//   attachSelection()  branchements : clic dans la scène, touche Échap, changement de scénario
+// pick() est la fonction commune : elle reçoit un rayon déjà orienté et retourne l'objet
+// touché. La souris, le doigt et les manettes VR (src/xr/controllers.mjs) l'utilisent tous.
 
-import { TOPICS } from '../../simulation.mjs';
-import { isEditable } from './keyboard.mjs';
+import * as THREE from 'three';
+import { Topics } from '../sim/events.mjs';
 
-/** Évènement émis par le pôle render sur #scene quand on clique sur un équipement. */
-export const DEVICE_SELECTED_EVENT = 'topology:device-selected';
+/** Déplacement maximal (px) entre l'appui et le relâchement pour compter comme un clic. */
+const CLICK_TOLERANCE = 6;
 
 /**
- * Gestionnaire de sélection (un seul équipement à la fois).
- * @param {object} [options]
- * @param {(id: string, mode: 'selected' | 'normal') => unknown} [options.highlight] surbrillance (pôle render)
- * @param {(id: string) => boolean} [options.isKnown] l'équipement existe-t-il ? (refuse les id inconnus)
+ * Premier objet sélectionnable touché par le rayon.
+ * @param {Object} render       API de rendu (pickables())
+ * @param {THREE.Raycaster} raycaster  rayon déjà positionné
+ * @returns {{kind: 'device', id: string}|{kind: 'packet', packet: Object}|null}
  */
-export function createSelection({ highlight, isKnown = () => true } = {}) {
-  let current = null;
-  const listeners = new Set();
-
-  // La surbrillance est un confort visuel : son échec ne doit jamais bloquer la sélection.
-  const paint = (id, mode) => {
-    if (id === null || typeof highlight !== 'function') return;
-    try {
-      highlight(id, mode);
-    } catch (error) {
-      console.error(`Surbrillance de "${id}" impossible :`, error);
+export function pick(render, raycaster) {
+  const hits = raycaster.intersectObjects(render.pickables(), true);
+  for (const hit of hits) {
+    // On remonte jusqu'au parent qui porte userData.kind (un modèle a plusieurs pièces).
+    for (let object = hit.object; object; object = object.parent) {
+      const data = object.userData;
+      if (data && data.kind === 'device') return { kind: 'device', id: data.id, distance: hit.distance, object };
+      if (data && data.kind === 'packet') return { kind: 'packet', packet: data.packet, distance: hit.distance, object };
     }
-  };
+  }
+  return null;
+}
 
-  const notify = (previous) => {
-    for (const listener of [...listeners]) {
-      try {
-        listener(current, previous);
-      } catch (error) {
-        console.error('Abonné à la sélection en échec :', error);
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+/** Objet sous un point de l'écran (coordonnées clientX/clientY d'un évènement). */
+export function pickAt(render, clientX, clientY) {
+  const rect = render.domElement.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, render.camera);
+  return pick(render, raycaster);
+}
+
+/**
+ * Mémorise la sélection et la publie sur le bus (Topics.SELECT).
+ * Deux équipements restent mis en évidence : le précédent (source d'un éventuel ping)
+ * et le courant (destination).
+ */
+export function createSelection(app) {
+  const { sim, render } = app;
+  const state = { current: null, previous: null, packet: null };
+
+  function publish(payload) {
+    render.highlight([state.previous, state.current].filter(Boolean));
+    sim.bus.emit(Topics.SELECT, payload);
+  }
+
+  const selection = {
+    state,
+    /** Applique le résultat de pick() (ou null pour tout désélectionner). */
+    select(hit) {
+      if (!hit) {
+        state.current = null;
+        state.previous = null;
+        state.packet = null;
+        publish({ kind: null });
+      } else if (hit.kind === 'device') {
+        if (hit.id !== state.current) {
+          state.previous = state.current;
+          state.current = hit.id;
+        }
+        publish({ kind: 'device', id: state.current, previous: state.previous });
+      } else if (hit.kind === 'packet') {
+        state.packet = hit.packet;
+        publish({ kind: 'packet', packet: hit.packet });
       }
-    }
+    },
   };
-
-  /**
-   * Sélectionne un équipement (remplace la sélection précédente).
-   * @param {string} id identifiant de l'équipement (scénario)
-   * @returns {boolean} false si l'id est invalide ou inconnu
-   */
-  function select(id) {
-    if (typeof id !== 'string' || id.trim() === '') return false;
-    let known = false;
-    try {
-      known = Boolean(isKnown(id));
-    } catch {
-      known = false;
-    }
-    if (!known) return false;
-    if (id === current) return true;
-    const previous = current;
-    paint(previous, 'normal');
-    current = id;
-    paint(current, 'selected');
-    notify(previous);
-    return true;
-  }
-
-  /** @returns {boolean} true si une sélection a été retirée */
-  function clear() {
-    if (current === null) return false;
-    const previous = current;
-    paint(previous, 'normal');
-    current = null;
-    notify(previous);
-    return true;
-  }
-
-  /**
-   * @param {(id: string | null, previous: string | null) => void} listener
-   * @returns {() => void} désabonnement
-   */
-  function onChange(listener) {
-    if (typeof listener !== 'function') throw new TypeError('onChange : une fonction est attendue');
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }
-
-  return { select, clear, getSelection: () => current, onChange };
+  sim.on(Topics.SCENARIO_LOADED, () => selection.select(null));
+  return selection;
 }
 
-/**
- * L'équipement existe-t-il dans le scénario du moteur ou dans la scène 3D ?
- * Si aucune des deux sources n'est disponible, on ne peut pas vérifier : on accepte.
- */
-export function deviceExists(app, id) {
-  let devices = null;
-  try {
-    devices = app?.sim?.getScenario?.()?.devices ?? null;
-  } catch {
-    devices = null;
-  }
-  if (Array.isArray(devices) && devices.some((device) => device?.id === id)) return true;
+export function initSelection(app) {
+  const selection = createSelection(app);
+  app.selection = selection;
+  const canvas = app.render.domElement;
+  if (!canvas) return selection; // rendu indisponible (mock)
 
-  const getDevice = app?.render?.getDevice;
-  if (typeof getDevice === 'function') {
-    try {
-      if (getDevice.call(app.render, id)) return true;
-    } catch {
-      // rendu indisponible : on se contente du scénario
-    }
-  }
-  return !Array.isArray(devices) && typeof getDevice !== 'function';
-}
-
-/** Surbrillance du pôle render, si elle existe. */
-export function renderHighlighter(app) {
-  const render = app?.render;
-  return typeof render?.highlightDevice === 'function'
-    ? (id, mode) => render.highlightDevice(id, mode)
-    : undefined;
-}
-
-/**
- * Branche la sélection sur la page et sur le moteur.
- * - clic ou toucher sur un équipement : évènement DEVICE_SELECTED_EVENT sur #scene (pôle render) ;
- * - Échap : désélectionne (ignoré dans un champ de saisie) ;
- * - nouveau scénario (TOPICS.SCENARIO) : désélectionne, l'ancien équipement n'existe plus. Exception
- *   (phase 7) : la même topologie rechargée par l'éditeur (même id) garde la sélection si
- *   l'équipement existe encore ; la surbrillance est refaite sur la scène reconstruite.
- * Chaque branchement est facultatif : sans document, sans #scene ou sans moteur, rien ne casse.
- * @param {object} app objet partagé
- * @param {ReturnType<typeof createSelection>} selection
- * @param {{ root?: object, sceneId?: string }} [options] root : document (ou faux document en test)
- * @returns {() => void} débranche tout
- */
-export function attachSelection(app, selection, { root, sceneId = 'scene' } = {}) {
-  const cleanups = [];
-  const listen = (target, type, handler) => {
-    if (typeof target?.addEventListener !== 'function') return;
-    target.addEventListener(type, handler);
-    cleanups.push(() => target.removeEventListener(type, handler));
-  };
-
-  const scene = typeof root?.getElementById === 'function' ? root.getElementById(sceneId) : null;
-  listen(scene, DEVICE_SELECTED_EVENT, (event) => {
-    selection.select(event?.detail?.id);
+  // Un clic = appui puis relâchement presque au même endroit. Sinon, c'est une rotation
+  // de la caméra et il ne faut rien sélectionner.
+  let down = null;
+  canvas.addEventListener('pointerdown', (event) => {
+    down = { x: event.clientX, y: event.clientY, id: event.pointerId };
   });
-
-  listen(root, 'keydown', (event) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || isEditable(event.target)) return;
-    if (selection.clear()) event.preventDefault();
+  canvas.addEventListener('pointerup', (event) => {
+    if (!down || down.id !== event.pointerId) return;
+    const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+    down = null;
+    if (moved <= CLICK_TOLERANCE) selection.select(pickAt(app.render, event.clientX, event.clientY));
   });
-
-  if (typeof app?.sim?.on === 'function') {
-    let lastId = app.sim.getScenario?.()?.id ?? null;
-    const off = app.sim.on(TOPICS.SCENARIO, ({ scenario } = {}) => {
-      const sameTopology = scenario?.id !== undefined && scenario.id === lastId;
-      lastId = scenario?.id ?? null;
-      const id = selection.getSelection();
-      if (sameTopology && id !== null && scenario.devices?.some((device) => device.id === id)) {
-        selection.clear();
-        selection.select(id); // surbrillance refaite sur la scène reconstruite
-        return;
-      }
-      selection.clear();
-    });
-    if (typeof off === 'function') cleanups.push(off);
-  }
-
-  return () => {
-    for (const cleanup of cleanups.splice(0)) cleanup();
-  };
+  canvas.addEventListener('pointercancel', () => { down = null; });
+  return selection;
 }

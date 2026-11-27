@@ -1,195 +1,112 @@
-// Ramy : installation de la PWA et indicateur « hors ligne », dans #install-slot.
+// Installation facultative de l'application (PWA) : le bouton « Installer » de la barre du haut.
 //
-// - Bouton « Installer » : masqué quand l'application est déjà installée (fenêtre autonome).
-//   Si le navigateur a proposé l'installation (évènement beforeinstallprompt, Chrome et Edge),
-//   le clic ouvre l'invite du navigateur. Sinon, le clic explique comment installer à la main,
-//   ou pourquoi ce n'est pas possible ici.
-// - Badge « Hors ligne » : suit les évènements online / offline de la fenêtre.
+// Le bouton est toujours là, sauf quand l'application tourne déjà comme application installée.
+//   - Chrome et Edge envoient l'évènement « beforeinstallprompt » quand le site est
+//     installable : on le garde de côté, et un clic sur le bouton ouvre leur fenêtre
+//     d'installation.
+//   - Sinon (Safari, Firefox, iPhone, ou Chrome qui ne l'a pas encore proposé), un clic
+//     explique le geste à faire sur ce navigateur (installHelp.mjs).
+// Si l'utilisateur refuse, rien ne change : l'application reste utilisable dans le navigateur.
 //
-// Découpage pour les tests sous Node (pas de DOM) :
-//   installView()             ce qu'il faut afficher pour un état donné (pur)
-//   manualInstallHint()       explication adaptée au navigateur (pur)
-//   createInstallController() écoute la fenêtre et tient l'état, sans DOM
-//   mount()                   écrit le bouton et le badge, et les relie au contrôleur
+// L'évènement est écouté dès le chargement de ce module, avant le démarrage de la scène 3D
+// (WebGPU, modèles, laboratoire : une ou deux secondes) : sinon il pourrait arriver avant que
+// le bouton existe, et serait perdu.
 
-/** Durée d'affichage d'un message avant qu'il ne se referme tout seul (ms). */
-export const MESSAGE_DURATION = 9000;
+import { el } from './dom.mjs';
+import { onLangChange, registerStrings, t } from './i18n.mjs';
+import { toast } from './toast.mjs';
+import { installHelpKey } from './installHelp.mjs';
 
-export const MESSAGES = Object.freeze({
-  accepted: 'Installation lancée : l\'application va s\'ouvrir dans sa propre fenêtre.',
-  dismissed: 'Installation annulée. Vous pouvez la relancer plus tard avec ce bouton ou depuis le menu du navigateur.',
-  installed: 'Application installée. Elle fonctionne aussi hors ligne.',
-  failed: 'L\'installation n\'a pas pu démarrer. Essayez depuis le menu du navigateur.',
-  insecure: 'L\'installation exige HTTPS (ou localhost). Ouvrez le site en https://.',
-  ios: 'Sur iPhone ou iPad : bouton Partager, puis « Sur l\'écran d\'accueil ».',
-  manual: 'Ce navigateur ne propose pas l\'installation directe. Cherchez « Installer » ou « Ajouter à l\'écran d\'accueil » dans son menu. Chrome et Edge la proposent en un clic.',
-  pending: 'Le navigateur n\'a pas encore proposé l\'installation. Rechargez la page, ou utilisez « Installer » dans son menu.',
+registerStrings({
+  fr: {
+    'install.button': 'Installer',
+    'install.tip': 'Installer 3D Network Topology sur cet appareil : elle s\'ouvre dans sa propre fenêtre et fonctionne hors ligne (facultatif)',
+    'install.refused': 'Installation refusée : aucun problème, l\'application reste utilisable dans le navigateur.',
+    'install.done': 'Application installée. Elle fonctionne aussi hors ligne.',
+    'install.ios': 'Sur iPhone ou iPad : touchez le bouton Partager de Safari puis « Sur l\'écran d\'accueil ».',
+    'install.help.chrome': 'Pour installer : cliquez sur l\'icône d\'installation à droite de la barre d\'adresse, ou, dans le menu ⋮ de Chrome, sur « Installer… » (rubrique « Caster, enregistrer et partager »). Si l\'application est déjà installée, ouvrez-la depuis le menu Démarrer ou le bureau.',
+    'install.help.edge': 'Pour installer : menu ⋯ d\'Edge → « Applications » → « Installer ce site en tant qu\'application ». Si l\'application est déjà installée, ouvrez-la depuis le menu Démarrer.',
+    'install.help.safari': 'Sur Mac : menu Fichier de Safari → « Ajouter au Dock ».',
+    'install.help.android': 'Sur Android : menu ⋮ du navigateur → « Installer l\'application » ou « Ajouter à l\'écran d\'accueil ».',
+    'install.help.firefox': 'Firefox ne sait pas installer les applications web sur ordinateur : ouvrez la page dans Chrome, Edge ou Safari pour l\'installer. Elle reste utilisable ici, dans le navigateur.',
+    'install.offline': 'Hors ligne',
+    'install.offline.tip': 'Pas de connexion : l\'application utilise les fichiers gardés en cache.',
+  },
+  en: {
+    'install.button': 'Install',
+    'install.tip': 'Install 3D Network Topology on this device: it opens in its own window and works offline (optional)',
+    'install.refused': 'Installation declined: no problem, the app remains usable in the browser.',
+    'install.done': 'App installed. It also works offline.',
+    'install.ios': 'On iPhone or iPad: tap Safari\'s Share button, then "Add to Home Screen".',
+    'install.help.chrome': 'To install: click the install icon on the right of the address bar, or, in Chrome\'s ⋮ menu, "Install…" (under "Cast, save and share"). If the app is already installed, open it from the Start menu or the desktop.',
+    'install.help.edge': 'To install: Edge\'s ⋯ menu → "Apps" → "Install this site as an app". If the app is already installed, open it from the Start menu.',
+    'install.help.safari': 'On a Mac: Safari\'s File menu → "Add to Dock".',
+    'install.help.android': 'On Android: the browser\'s ⋮ menu → "Install app" or "Add to Home screen".',
+    'install.help.firefox': 'Firefox cannot install web apps on a computer: open the page in Chrome, Edge or Safari to install it. It remains usable here, in the browser.',
+    'install.offline': 'Offline',
+    'install.offline.tip': 'No connection: the app is running from cached files.',
+  },
 });
 
-/** L'application tourne-t-elle déjà comme application installée ? */
-export function isStandalone(env) {
-  try {
-    if (env?.navigator?.standalone === true) return true; // Safari iOS
-    return ['standalone', 'fullscreen', 'minimal-ui']
-      .some((mode) => env?.matchMedia?.(`(display-mode: ${mode})`)?.matches === true);
-  } catch {
-    return false;
-  }
+// ------------------------------------------------- écoute dès le chargement du module
+let deferred = null; // évènement beforeinstallprompt mis de côté
+let installed = false;
+const watchers = new Set();
+const notify = () => { for (const fn of watchers) fn(); };
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault(); // pas de bandeau automatique : c'est notre bouton qui propose
+    deferred = event;
+    notify();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferred = null;
+    installed = true;
+    notify();
+  });
 }
 
-/** Explication quand le navigateur n'a pas proposé d'invite d'installation. */
-export function manualInstallHint(env) {
-  if (env?.isSecureContext === false) return MESSAGES.insecure;
-  const agent = String(env?.navigator?.userAgent ?? '');
-  const touchMac = /Macintosh/.test(agent) && Number(env?.navigator?.maxTouchPoints) > 1; // iPad récent
-  if (/iPhone|iPad|iPod/.test(agent) || touchMac) return MESSAGES.ios;
-  // Chrome et Edge émettent beforeinstallprompt : s'il n'est pas (encore) venu, on le dit.
-  if (env && 'onbeforeinstallprompt' in env) return MESSAGES.pending;
-  return MESSAGES.manual;
+/** Vrai si l'application tourne déjà comme application installée. */
+export function isStandalone() {
+  return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
 }
 
-/**
- * Affichage pour un état donné (fonction pure).
- * @param {{ installed: boolean, canPrompt: boolean, offline: boolean, message: string | null }} state
- */
-export function installView(state) {
-  return {
-    showButton: !state.installed,
-    buttonTitle: state.canPrompt
-      ? 'Installer l\'application sur cet appareil'
-      : 'Comment installer l\'application',
-    offline: state.offline,
-    message: state.message,
-  };
-}
+export function initInstall(app, slot = document.getElementById('install-slot')) {
+  const help = installHelpKey(navigator.userAgent, { touchPoints: navigator.maxTouchPoints || 0 });
 
-/**
- * Contrôleur sans DOM.
- * @param {object} [env] fenêtre du navigateur (un faux objet dans les tests)
- * @param {{ onChange?: (view: ReturnType<typeof installView>) => void }} [options]
- */
-export function createInstallController(env = globalThis, { onChange } = {}) {
-  let deferredPrompt = null; // évènement beforeinstallprompt gardé pour le clic
-  const state = {
-    installed: isStandalone(env),
-    canPrompt: false,
-    offline: env?.navigator?.onLine === false,
-    message: null,
-  };
+  const button = el('button', { type: 'button', class: 'btn install-button', id: 'install-button' });
+  const offline = el('span', { class: 'offline-badge', id: 'offline-badge', hidden: true });
+  slot.replaceChildren(offline, button);
 
-  const update = (changes) => {
-    Object.assign(state, changes);
-    onChange?.(installView(state));
-  };
-
-  const handlers = {
-    beforeinstallprompt(event) {
-      event.preventDefault?.(); // pas de mini-bandeau du navigateur : on propose notre bouton
-      deferredPrompt = event;
-      update({ canPrompt: true, installed: false });
-    },
-    appinstalled() {
-      deferredPrompt = null;
-      update({ installed: true, canPrompt: false, message: MESSAGES.installed });
-    },
-    online: () => update({ offline: false }),
-    offline: () => update({ offline: true }),
-  };
-
-  const canListen = typeof env?.addEventListener === 'function';
-  if (canListen) {
-    for (const [type, handler] of Object.entries(handlers)) env.addEventListener(type, handler);
+  function refresh() {
+    button.textContent = t('install.button');
+    button.title = t('install.tip');
+    button.classList.toggle('btn-primary', !!deferred); // installation en un clic possible
+    offline.textContent = t('install.offline');
+    offline.title = t('install.offline.tip');
+    offline.hidden = navigator.onLine;
+    button.hidden = installed || isStandalone();
   }
 
-  /**
-   * Clic sur « Installer ».
-   * @returns {Promise<'accepted' | 'dismissed' | 'failed' | 'unavailable'>}
-   */
-  async function install() {
-    if (!deferredPrompt) {
-      update({ message: manualInstallHint(env) });
-      return 'unavailable';
+  button.addEventListener('click', async () => {
+    if (!deferred) {
+      toast(t(help === 'ios' ? 'install.ios' : `install.help.${help}`), { duration: 12000 });
+      return;
     }
-    // L'invite ne sert qu'une fois : le navigateur en émettra une nouvelle si besoin.
-    const prompt = deferredPrompt;
-    deferredPrompt = null;
-    try {
-      await prompt.prompt();
-      const choice = await prompt.userChoice;
-      const outcome = choice?.outcome === 'accepted' ? 'accepted' : 'dismissed';
-      update({ canPrompt: false, message: MESSAGES[outcome] });
-      return outcome;
-    } catch (error) {
-      console.error('Installation : invite impossible :', error);
-      update({ canPrompt: false, message: MESSAGES.failed });
-      return 'failed';
-    }
-  }
+    const prompt = deferred;
+    deferred = null; // l'évènement ne sert qu'une fois
+    prompt.prompt();
+    const { outcome } = await prompt.userChoice;
+    if (outcome === 'dismissed') toast(t('install.refused'));
+    refresh();
+  });
 
-  return {
-    getView: () => installView(state),
-    install,
-    dismissMessage: () => update({ message: null }),
-    destroy() {
-      if (!canListen || typeof env.removeEventListener !== 'function') return;
-      for (const [type, handler] of Object.entries(handlers)) env.removeEventListener(type, handler);
-    },
-  };
-}
-
-const TEMPLATE = `
-  <span class="offline-badge" data-role="offline" role="status" hidden>Hors ligne</span>
-  <button type="button" class="btn btn-install" data-role="install" aria-describedby="install-message" hidden>⤓ Installer</button>
-  <p class="install-message" id="install-message" data-role="message" role="status" hidden></p>
-`;
-
-/**
- * @param {object} container élément #install-slot (sous Node : un faux conteneur { innerHTML })
- * @param {object} app objet partagé (non utilisé)
- * @param {{ env?: object }} [services] env : fenêtre à observer (tests)
- * @returns {object} API du module : getView, install, destroy
- */
-export function mount(container, app, { env = globalThis } = {}) {
-  container.innerHTML = TEMPLATE;
-
-  const hasDom = typeof container.querySelector === 'function';
-  const find = (role) => (hasDom ? container.querySelector(`[data-role="${role}"]`) : null);
-  const button = find('install');
-  const badge = find('offline');
-  const message = find('message');
-  let timer = null;
-
-  const render = (view) => {
-    if (button) {
-      button.hidden = !view.showButton;
-      button.title = view.buttonTitle;
-    }
-    if (badge) badge.hidden = !view.offline;
-    if (message) {
-      message.hidden = !view.message;
-      message.textContent = view.message ?? '';
-    }
-    // Le message se referme tout seul ; un nouveau message relance le délai.
-    clearTimeout(timer);
-    if (view.message && hasDom) timer = setTimeout(() => controller.dismissMessage(), MESSAGE_DURATION);
-  };
-
-  const controller = createInstallController(hasDom ? env : null, { onChange: render });
-  render(controller.getView());
-
-  const onClick = () => {
-    if (controller.getView().message) controller.dismissMessage(); // second clic : referme
-    else controller.install();
-  };
-  button?.addEventListener?.('click', onClick);
-
-  return {
-    getView: controller.getView,
-    install: controller.install,
-    destroy() {
-      clearTimeout(timer);
-      button?.removeEventListener?.('click', onClick);
-      controller.destroy();
-    },
-  };
+  watchers.add(() => {
+    if (installed) toast(t('install.done'));
+    refresh();
+  });
+  window.addEventListener('online', refresh);
+  window.addEventListener('offline', refresh);
+  onLangChange(refresh);
+  refresh();
 }

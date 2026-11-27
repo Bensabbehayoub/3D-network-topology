@@ -1,43 +1,37 @@
-# ICMP — ping (echo request / echo reply)
+# ICMP — Internet Control Message Protocol
 
-| Prévu (planning) | Réalisé | Couche | Fichiers |
-| --- | --- | --- | --- |
-| Aziz, S3 | Refonte, phase 4a | Couche 3 (transporté par IP) | `src/sim/protocols/icmp.mjs`, `src/sim/stack.mjs` (réponse au ping, erreurs ICMP), `scenarios/ping.json`, `scenarios/ttl.json`, `tests/icmp.test.mjs` |
+**Rôle.** Messages de contrôle d'IP. La commande `ping` s'en sert pour vérifier qu'une machine est joignable ;
+les routeurs et les hôtes s'en servent pour signaler une erreur à l'émetteur d'un paquet.
 
-> Statut : **implémenté et testé.**
-
-## Rôle
-
-ICMP transporte les messages de contrôle d'IP. Le ping envoie une demande d'écho et attend la réponse : il vérifie qu'un hôte est joignable et mesure l'aller-retour. Un routeur qui jette un paquet renvoie un message d'erreur ICMP à l'émetteur.
+| | |
+| --- | --- |
+| Code | `src/sim/protocols/icmp.mjs` |
+| Tests | `tests/icmp.test.mjs` |
+| Scénarios | `scenarios/ping.json`, `scenarios/routage.json` |
+| Couche | réseau — dépend d'ARP |
+| Action de scénario | `{ "action": "ping", "from": "pc1", "to": "pc2", "count": 1, "ttl": 64 }` |
 
 ## Messages simulés
 
-| Message | Sens | Contenu essentiel |
-| --- | --- | --- |
-| Echo request (type 8) | Source → destination | Identifiant et numéro de séquence |
-| Echo reply (type 0) | Destination → source | Même identifiant et même séquence |
-| Time exceeded (type 11) | Routeur → source | TTL arrivé à 0 |
-| Destination unreachable (type 3) | Routeur ou hôte → source | Pas de route (réseau inaccessible) ou port UDP fermé (port inaccessible) |
+| Type | Code | Nom | Émis quand |
+| --- | --- | --- | --- |
+| 8 | 0 | Echo Request | un ping part (`icmp.echoRequest`) |
+| 0 | 0 | Echo Reply | la cible répond, même identifiant et même numéro de séquence (`icmp.echoReply`) |
+| 3 | 0 | Destination Unreachable (network) | un routeur n'a aucune route (`icmp.error.net`) |
+| 3 | 3 | Destination Unreachable (port) | aucun service UDP n'écoute sur le port visé (`icmp.error.port`) |
+| 11 | 0 | Time Exceeded | le TTL arrive à 0 dans un routeur (`icmp.error.ttl`) |
 
-## Scénarios pédagogiques
+À la réception de l'Echo Reply, l'explication `icmp.success` donne le numéro de séquence, le TTL reçu et
+l'aller-retour en temps simulé. Le TTL reçu permet de compter les routeurs traversés (64 au départ, −1 par routeur).
 
-- `ping.json` : deux réseaux reliés par un routeur, **deux pings** espacés de 7 s. Le premier montre ARP des deux côtés du routeur puis l'aller-retour ICMP (TTL 64 → 63) ; le second n'a plus besoin d'ARP. Diagramme : [séquence du ping](../cahier-conceptuel.md#5-séquence-du-ping).
-- `ttl.json` : même ping avec un TTL de départ de 1 : le premier routeur détruit le paquet et renvoie « Time exceeded » à PC 1 (8 envois, 3,2 s).
-- `routage.json` utilise aussi le ping (voir [routage](routage.md)).
+## Ping lancé à la main
 
-## Champs affichés par l'inspecteur
-
-Ethernet, IP (source, destination, TTL), type ICMP, identifiant et numéro de séquence ; pour une erreur, le paquet d'origine qu'elle signale.
+Dans l'interface : sélectionner un premier hôte, puis un second, puis « Lancer un ping ». La simulation repart
+d'un réseau remis à zéro (caches ARP et tables MAC vides) et ne joue que ce ping (`sim.runAction()`).
 
 ## Simplifications pédagogiques
 
-- Nombre de pings et intervalle fixés par le scénario (`count`, `interval`) ; délai d'attente de 10 s simulées.
-- Pas de somme de contrôle.
-- Temps d'aller-retour = temps simulé (affiché dans le résumé), pas une mesure réelle.
-
-## Implémentation
-
-- `protocols/icmp.mjs` : `start` programme les demandes (`sendIp`), `onReceive` reconnaît la réponse correspondante, annule la temporisation et explique ; à la fin, résumé (`icmp-summary`, ou `icmp-summary-loss` s'il y a eu des pertes).
-- La réponse aux pings est faite par la pile (`host.mjs`, `router.mjs`) : tout équipement répond, dans tous les scénarios.
-- Les erreurs (`time-exceeded`, `unreachable`) sont créées par le routeur ou l'hôte et renvoyées à l'émetteur ; une erreur n'en provoque jamais une autre.
-- Tests (`tests/icmp.test.mjs`) : ping entre deux réseaux (ARP des deux côtés, deux échanges) ; TTL 1 ; cible inexistante (ARP sans réponse, délai écoulé) ; hôte sans passerelle (« aucune route ») ; champs de l'inspecteur.
+- pas de somme de contrôle ;
+- pas de délai d'expiration du ping (une demande sans réponse reste sans suite) ;
+- trois messages d'erreur seulement ;
+- règle réelle conservée : on ne répond jamais par une erreur ICMP à une erreur ICMP.

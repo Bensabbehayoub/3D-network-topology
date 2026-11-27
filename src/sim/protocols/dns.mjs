@@ -1,174 +1,139 @@
-// Pôle sim : DNS. Un hôte traduit des noms en adresses IP en interrogeant son serveur DNS
-// (champ "dns" de l'hôte, ou adresse reçue par DHCP) sur le port UDP 53. Le serveur répond avec
-// ses enregistrements A (champ "records") ou « NXDOMAIN » (nom inexistant). Le client garde les
-// réponses en cache pendant leur TTL : une seconde demande du même nom ne produit aucun paquet.
+// DNS — Domain Name System : traduire un nom (www.supcom.tn) en adresse IP.
+// Le client envoie une question à son serveur DNS dans un datagramme UDP (port 53) ;
+// le serveur répond avec l'adresse, ou avec une erreur si le nom n'existe pas.
 //
-// resolveName() et handleDns() sont exportées pour les protocoles qui ont besoin d'un nom
-// (HTTP en 4c) : leur onReceive transmet les paquets « dns » à handleDns.
-//
-// Paramètres (scenario.params) :
-//   client    id de l'hôte qui résout
-//   names     noms à résoudre, dans l'ordre (ex. ["www.ecole.test", "www.ecole.test", "inconnu.ecole.test"])
-//   interval  ms simulées entre deux résolutions (5000 par défaut)
-//   timeout   ms simulées d'attente d'une réponse (10000 par défaut : durées ralenties)
-//
-// Étapes standard (n = rang du nom, à partir de 1) : dns-start, dns-query[-<n>],
-// dns-answer[-<eq>], dns-answer-nxdomain, dns-response[-<n>], dns-cache-hit[-<n>],
-// dns-nxdomain[-<n>], dns-timeout, dns-no-server, dns-summary.
+// Simplifications pédagogiques : un seul serveur qui connaît toutes les réponses (pas de
+// résolution récursive entre serveurs), enregistrements de type A uniquement, les entrées
+// du cache n'expirent pas.
 
-import { describeHeaders } from '../protocol.mjs';
-import { explainOnce, runtimeDevice, sendUdp } from '../stack.mjs';
+import { note } from '../events.mjs';
+import udp from './udp.mjs';
 
 export const DNS_PORT = 53;
-export const DEFAULTS = Object.freeze({ interval: 5000, timeout: 10000, ttl: 300 });
 
-function clientMemory(ctx, deviceId) {
-  const memory = ctx.memory(deviceId);
-  memory.dnsClient ??= { nextId: 0x2a00, cache: new Map(), pending: new Map() };
-  return memory.dnsClient;
-}
+const texts = {
+  'dns.query': {
+    fr: '{name} ne connaît pas l\'adresse de « {host} ». Il pose la question à son serveur DNS {server} (UDP, port 53) : « Quelle est l\'adresse IP de {host} ? »',
+    en: '{name} does not know the address of "{host}". It asks its DNS server {server} (UDP, port 53): "What is the IP address of {host}?"',
+  },
+  'dns.response': {
+    fr: '{name} trouve « {host} » dans ses enregistrements et répond : {host} = {ip}.',
+    en: '{name} finds "{host}" in its records and answers: {host} = {ip}.',
+  },
+  'dns.nxdomain': {
+    fr: '{name} ne connaît pas « {host} » : il répond par l\'erreur NXDOMAIN (nom inexistant).',
+    en: '{name} does not know "{host}": it answers with the NXDOMAIN error (no such name).',
+  },
+  'dns.resolved': {
+    fr: '{name} reçoit la réponse : {host} = {ip}. Il la garde dans son cache DNS pour ne pas reposer la question.',
+    en: '{name} receives the answer: {host} = {ip}. It keeps it in its DNS cache so it need not ask again.',
+  },
+  'dns.failed': {
+    fr: '{name} : le nom « {host} » n\'existe pas, la résolution a échoué.',
+    en: '{name}: the name "{host}" does not exist, resolution failed.',
+  },
+  'dns.cacheHit': {
+    fr: '{name} connaît déjà {host} = {ip} grâce à son cache DNS : aucune question n\'est envoyée.',
+    en: '{name} already knows {host} = {ip} from its DNS cache: no query is sent.',
+  },
+  'dns.noServer': {
+    fr: '{name} n\'a aucun serveur DNS configuré : impossible de résoudre « {host} ».',
+    en: '{name} has no DNS server configured: cannot resolve "{host}".',
+  },
+};
 
-/** Cache DNS d'un hôte : Map nom → { ip, expires } (ms simulées). */
-export function dnsCache(ctx, deviceId) {
-  return clientMemory(ctx, deviceId).cache;
-}
-
-/**
- * Traduit un nom en adresse IP pour l'hôte `deviceId` : cache, sinon requête au serveur DNS.
- * @param {{ onResolved(ip: string, info: { cached: boolean }): void, onFailed(reason: string): void,
- *   step?: string | null, timeout?: number }} handlers
- */
-export function resolveName(ctx, deviceId, name, { onResolved, onFailed, step = null, timeout = DEFAULTS.timeout }) {
-  const memory = clientMemory(ctx, deviceId);
-  const key = name.toLowerCase();
-  const cached = memory.cache.get(key);
-  if (cached && cached.expires > ctx.now()) {
-    onResolved(cached.ip, { cached: true });
-    return;
-  }
-  const server = runtimeDevice(ctx, ctx.device(deviceId)).dns;
-  if (!server) {
-    onFailed('aucun serveur DNS configuré');
-    return;
-  }
-  const id = memory.nextId;
-  memory.nextId += 1;
-  const cancel = ctx.schedule(timeout, () => {
-    memory.pending.delete(id);
-    onFailed('pas de réponse du serveur DNS');
-  });
-  memory.pending.set(id, { name: key, onResolved, onFailed, cancel });
-  sendUdp(ctx, deviceId, {
+/** Côté serveur : répond aux questions à partir de la table « records » du scénario. */
+function serve(device, records, packet) {
+  const host = packet.dns.name;
+  const ip = records[host] || null;
+  udp.send(device, {
+    dst: packet.ip.src,
+    srcPort: DNS_PORT,
+    dstPort: packet.udp.srcPort,
     protocol: 'dns',
-    type: 'query',
-    dst: server,
-    dstPort: DNS_PORT,
-    data: { id, question: { name: key, type: 'A' } },
-  }, { step });
+    label: ip ? 'DNS Response' : 'DNS Response (NXDOMAIN)',
+    dns: { id: packet.dns.id, qr: 'response', name: host, type: 'A', rcode: ip ? 'NOERROR' : 'NXDOMAIN', answer: ip },
+    explain: note(ip ? 'dns.response' : 'dns.nxdomain', { name: device.name, host, ip }),
+  });
+  return { accepted: true, notes: [] };
 }
 
-/**
- * Traite un paquet DNS reçu : question pour un serveur qui a des enregistrements, réponse
- * attendue par un client. Renvoie true si le paquet a été traité.
- */
-export function handleDns(ctx, device, packet) {
-  if (packet.protocol !== 'dns') return false;
-  const data = packet.data ?? {};
-  if (packet.type === 'query' && Array.isArray(device.records)) {
-    const name = String(data.question?.name ?? '').toLowerCase();
-    const answers = device.records
-      .filter((record) => record.name.toLowerCase() === name && record.type === (data.question?.type ?? 'A'))
-      .map((record) => ({ name, type: record.type, ttl: record.ttl ?? DEFAULTS.ttl, value: record.value }));
-    const rcode = answers.length ? 'NOERROR' : 'NXDOMAIN';
-    const step = explainOnce(ctx, rcode === 'NXDOMAIN'
-      ? [`dns-answer-nxdomain-${device.id}`, 'dns-answer-nxdomain', `dns-answer-${device.id}`, 'dns-answer']
-      : [`dns-answer-${device.id}`, 'dns-answer']);
-    sendUdp(ctx, device.id, {
-      protocol: 'dns',
-      type: 'response',
-      src: packet.ip.dst,
-      dst: packet.ip.src,
-      srcPort: DNS_PORT,
-      dstPort: packet.transport.src,
-      data: { id: data.id, question: data.question, answers, rcode },
-    }, { step });
-    return true;
-  }
-  if (packet.type === 'response') {
-    const memory = clientMemory(ctx, device.id);
-    const pending = memory.pending.get(data.id);
-    if (!pending) return true; // réponse en retard ou inattendue : ignorée
-    memory.pending.delete(data.id);
-    pending.cancel();
-    const answer = (data.answers ?? []).find((item) => item.type === 'A');
-    if (data.rcode === 'NOERROR' && answer) {
-      memory.cache.set(pending.name, { ip: answer.value, expires: ctx.now() + answer.ttl * 1000 });
-      pending.onResolved(answer.value, { cached: false });
-    } else {
-      pending.onFailed(data.rcode === 'NXDOMAIN' ? 'nom inexistant (NXDOMAIN)' : `réponse ${data.rcode ?? 'vide'}`);
+const dns = {
+  id: 'dns',
+  name: 'DNS',
+  layer: 'application',
+  requires: ['udp'],
+  actions: ['dns'],
+  texts,
+
+  install(device) {
+    if (!device.sendIp) return;
+    device.dnsCache = new Map(); // nom -> adresse IP
+    device.dnsNextId = 1;
+    const service = device.def.services && device.def.services.dns;
+    if (service) udp.bind(device, DNS_PORT, (packet) => serve(device, service.records || {}, packet));
+  },
+
+  /**
+   * Résout `host` pour le compte de `device`. `done(ip, notes)` reçoit l'adresse, ou null
+   * si le nom n'existe pas.
+   */
+  resolve(device, host, done) {
+    const net = device.net;
+    const cached = device.dnsCache.get(host);
+    if (cached) {
+      const hit = note('dns.cacheHit', { name: device.name, host, ip: cached });
+      net.info(device, [hit]);
+      done(cached, [hit]);
+      return true;
     }
-    return true;
-  }
-  return false;
-}
-
-export default {
-  name: 'dns',
-
-  start(ctx) {
-    const { params } = ctx;
-    const names = Array.isArray(params.names) ? params.names : [];
-    const interval = Number.isFinite(params.interval) && params.interval > 0 ? params.interval : DEFAULTS.interval;
-    const timeout = Number.isFinite(params.timeout) && params.timeout > 0 ? params.timeout : DEFAULTS.timeout;
-    const results = [];
-    ctx.memory(params.client).dnsResults = results;
-    explainOnce(ctx, ['dns-start']);
-    const done = () => {
-      if (results.length === names.length) explainOnce(ctx, ['dns-summary']);
-    };
-    names.forEach((name, index) => {
-      const n = index + 1;
-      ctx.schedule(index * interval, () => {
-        const before = dnsCache(ctx, params.client).get(name.toLowerCase());
-        const fromCache = Boolean(before && before.expires > ctx.now());
-        const step = fromCache ? null : explainOnce(ctx, [`dns-query-${n}`, 'dns-query']);
-        resolveName(ctx, params.client, name, {
-          step,
-          timeout,
-          onResolved(ip, { cached }) {
-            results.push({ name, ip, cached });
-            explainOnce(ctx, cached ? [`dns-cache-hit-${n}`, 'dns-cache-hit'] : [`dns-response-${n}`, 'dns-response']);
-            done();
-          },
-          onFailed(reason) {
-            results.push({ name, ip: null, reason });
-            explainOnce(ctx, reason.includes('NXDOMAIN')
-              ? [`dns-nxdomain-${n}`, 'dns-nxdomain']
-              : reason.startsWith('aucun') ? ['dns-no-server'] : [`dns-timeout-${n}`, 'dns-timeout']);
-            done();
-          },
-        });
-      });
+    if (!device.dnsServer) {
+      net.info(device, [note('dns.noServer', { name: device.name, host })]);
+      done(null, []);
+      return false;
+    }
+    const port = udp.ephemeralPort(device);
+    const id = device.dnsNextId++;
+    udp.bind(device, port, (packet) => {
+      if (!packet.dns || packet.dns.id !== id) return undefined;
+      udp.unbind(device, port);
+      const ip = packet.dns.answer;
+      if (ip) device.dnsCache.set(host, ip);
+      const result = note(ip ? 'dns.resolved' : 'dns.failed', { name: device.name, host, ip });
+      done(ip, [result]);
+      return { accepted: true, notes: [result] };
+    });
+    return udp.send(device, {
+      dst: device.dnsServer,
+      srcPort: port,
+      dstPort: DNS_PORT,
+      protocol: 'dns',
+      label: 'DNS Query',
+      dns: { id, qr: 'query', name: host, type: 'A' },
+      explain: note('dns.query', { name: device.name, host, server: device.dnsServer }),
     });
   },
 
-  onReceive(device, packet, ctx) {
-    handleDns(ctx, device, packet);
+  /** Action de scénario : { action: 'dns', from, name }. */
+  start(net, step) {
+    const device = net.device(step.from);
+    if (!device || !device.sendIp) return false;
+    return dns.resolve(device, step.name, () => {});
   },
 
   describe(packet) {
-    const data = packet.data ?? {};
-    const fields = [
-      ...describeHeaders(packet),
-      { layer: 'DNS', field: 'Identifiant', value: `0x${Number(data.id ?? 0).toString(16)}` },
-      { layer: 'DNS', field: 'Question', value: `${data.question?.name ?? ''} (${data.question?.type ?? 'A'})` },
+    if (!packet.dns) return [];
+    const rows = [
+      { label: { fr: 'Identifiant', en: 'Transaction ID' }, value: packet.dns.id },
+      { label: { fr: 'Message', en: 'Message' }, value: packet.dns.qr === 'query' ? { fr: 'question', en: 'query' } : { fr: 'réponse', en: 'response' } },
+      { label: { fr: 'Nom demandé', en: 'Queried name' }, value: `${packet.dns.name} (type ${packet.dns.type})` },
     ];
-    if (packet.type === 'response') {
-      fields.push({ layer: 'DNS', field: 'Code de réponse', value: String(data.rcode ?? '') });
-      for (const answer of data.answers ?? []) {
-        fields.push({ layer: 'DNS', field: 'Réponse', value: `${answer.name} ${answer.type} ${answer.value} (TTL ${answer.ttl} s)` });
-      }
+    if (packet.dns.qr === 'response') {
+      rows.push({ label: { fr: 'Code de réponse', en: 'Response code' }, value: packet.dns.rcode });
+      rows.push({ label: { fr: 'Adresse', en: 'Address' }, value: packet.dns.answer || '—' });
     }
-    return fields;
+    return rows;
   },
 };
+
+export default dns;

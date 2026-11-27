@@ -1,160 +1,165 @@
-// Khalil : moteur à évènements discrets (S1 : squelette ; S2 : tas binaire et annulation).
+// Moteur à évènements discrets.
 //
-// Règle d'or (§8.1 du cahier, point de vigilance n°5 du plan) : le moteur ne vit PAS dans la
-// boucle de rendu. Il ne connaît ni requestAnimationFrame, ni Three.js, ni le DOM.
-// On lui dit seulement « avance jusqu'à t » ou « joue l'instant suivant » : il reste
-// déterministe et testable sous Node.
-//
-// Ordre d'exécution : par instant croissant, puis par ordre de programmation (FIFO) à instant égal.
-//
-// File de priorité : tas binaire minimal sur (time, seq). Insertion et retrait en O(log n).
-// Annulation paresseuse : une action annulée reste dans le tas mais est ignorée quand elle sort,
-// ce qui garde cancel() en O(1). Sert aux temporisations (retransmission TCP, attente DHCP...).
+// Principe : la simulation est une file d'évènements triée par date (temps simulé, en ms).
+// L'horloge saute d'évènement en évènement ; elle ne dépend pas du nombre d'images par
+// seconde. Le rendu 3D se contente de lire `engine.now` pour placer les paquets.
+// Conséquence : la même suite d'actions donne toujours la même suite d'évènements,
+// ce qui rend les scénarios testables sans navigateur.
 
-/** Garde-fou : nombre maximal d'actions jouées à un même instant (protocole qui se reprogramme sans fin). */
-export const MAX_ACTIONS_PER_ADVANCE = 10_000;
+import { Topics } from './events.mjs';
+import { EventBus } from './eventBus.mjs';
+import { SimState, StateMachine } from './state.mjs';
 
-/** a passe-t-il avant b ? */
-const before = (a, b) => a.time < b.time || (a.time === b.time && a.seq < b.seq);
+export { SimState };
+// ×0,25 : pour suivre trame par trame une file d'attente ou une retransmission.
+export const SPEEDS = Object.freeze([0.25, 0.5, 1, 2, 4]);
 
-/**
- * @returns {{
- *   now(): number,
- *   schedule(time: number, action: () => void): number,
- *   cancel(id: number): boolean,
- *   pending(): number,
- *   hasPending(): boolean,
- *   nextTime(): number | null,
- *   advanceTo(time: number): number,
- *   stepNext(): boolean,
- *   clear(): void,
- * }}
- */
-export function createEngine() {
-  /** @type {Array<{ time: number, seq: number, action: () => void }>} tas : heap[0] est le plus tôt */
-  let heap = [];
-  /** numéros des actions programmées et ni jouées ni annulées */
-  let live = new Set();
-  let clock = 0;
-  let seq = 0;
+/** Garde-fou contre un protocole qui se répondrait à lui-même sans fin. */
+const MAX_EVENTS_PER_ADVANCE = 100000;
 
-  function push(item) {
-    heap.push(item);
-    let i = heap.length - 1;
-    while (i > 0) {
-      const parent = (i - 1) >> 1;
-      if (!before(heap[i], heap[parent])) break;
-      [heap[i], heap[parent]] = [heap[parent], heap[i]];
-      i = parent;
-    }
+export class Engine {
+  constructor(bus = new EventBus()) {
+    this.bus = bus;
+    this.machine = new StateMachine(bus);
+    this.queue = [];       // évènements triés par (time, id)
+    this.nextId = 0;
+    this.now = 0;          // horloge simulée (ms)
+    this.speed = 1;
+    this.stepping = false; // vrai pendant un « pas à pas »
+    /** Appelé quand la file est vide ; retourne true s'il a programmé une suite. */
+    this.onIdle = null;
+    /** Appelé pendant reset(), avant l'annonce aux abonnés. */
+    this.onReset = null;
   }
 
-  function pop() {
-    const top = heap[0];
-    const last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
-      let i = 0;
-      for (;;) {
-        const left = 2 * i + 1;
-        const right = left + 1;
-        let smallest = i;
-        if (left < heap.length && before(heap[left], heap[smallest])) smallest = left;
-        if (right < heap.length && before(heap[right], heap[smallest])) smallest = right;
-        if (smallest === i) break;
-        [heap[i], heap[smallest]] = [heap[smallest], heap[i]];
-        i = smallest;
+  get state() { return this.machine.state; }
+  can(command) { return this.machine.can(command); }
+  pending() { return this.queue.length; }
+
+  /**
+   * Programme `run` dans `delay` ms de temps simulé.
+   * `boundary: true` marque une fin d'étape visible (l'arrivée d'un paquet) : c'est là
+   * que le pas à pas s'arrête.
+   * @returns {number} identifiant, utilisable avec cancel()
+   */
+  schedule(delay, run, { boundary = false } = {}) {
+    const event = { id: ++this.nextId, time: this.now + Math.max(0, delay), run, boundary };
+    // Insertion triée : à date égale, l'ordre de programmation est conservé (déterminisme).
+    let low = 0;
+    let high = this.queue.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.queue[middle].time <= event.time) low = middle + 1;
+      else high = middle;
+    }
+    this.queue.splice(low, 0, event);
+    return event.id;
+  }
+
+  /** Annule un évènement programmé (ex. un délai d'attente devenu inutile). */
+  cancel(id) {
+    const index = this.queue.findIndex((event) => event.id === id);
+    if (index === -1) return false;
+    this.queue.splice(index, 1);
+    return true;
+  }
+
+  play() {
+    if (!this.can('play')) return false;
+    this.stepping = false;
+    this.machine.to(SimState.PLAYING);
+    return true;
+  }
+
+  pause() {
+    if (!this.can('pause')) return false;
+    this.stepping = false;
+    this.machine.to(SimState.PAUSED);
+    return true;
+  }
+
+  /**
+   * Pas à pas : la lecture reprend jusqu'à la prochaine arrivée de paquet, puis se met
+   * en pause toute seule. Avec `instant: true`, le saut est immédiat (tests, panneau VR).
+   */
+  step({ instant = false } = {}) {
+    if (!this.can('step')) return false;
+    this.stepping = true;
+    this.machine.to(SimState.PLAYING);
+    if (instant) this.advance(Infinity);
+    return true;
+  }
+
+  setSpeed(speed) {
+    if (!(speed > 0) || !Number.isFinite(speed)) return false;
+    this.speed = speed;
+    this.bus.emit(Topics.SPEED, { speed });
+    return true;
+  }
+
+  reset() {
+    this.queue = [];
+    this.now = 0;
+    this.stepping = false;
+    this.machine.reset();
+    if (this.onReset) this.onReset();
+    this.bus.emit(Topics.RESET, {});
+    this.bus.emit(Topics.CLOCK, { now: 0 });
+    return true;
+  }
+
+  /** Appelé à chaque image avec le temps réel écoulé ; la vitesse s'applique ici. */
+  tick(realDtMs) {
+    if (this.state !== SimState.PLAYING) return;
+    this.advance(realDtMs * this.speed);
+  }
+
+  /** Lit le scénario d'une traite jusqu'à la fin (tests). */
+  runToEnd() {
+    if (this.can('play')) this.play();
+    this.advance(Infinity);
+  }
+
+  /** Avance l'horloge de `simDt` ms en traitant, dans l'ordre, tous les évènements échus. */
+  advance(simDt) {
+    if (this.state !== SimState.PLAYING) return;
+    const target = this.now + simDt;
+    let processed = 0;
+    while (this.state === SimState.PLAYING) {
+      if (this.queue.length === 0 && !this._askForMore()) {
+        this._finish();
+        break;
+      }
+      if (this.queue[0].time > target) {
+        this.now = target;
+        break;
+      }
+      this.now = this.queue[0].time;
+      let boundary = false;
+      // Tous les évènements de la même date forment un seul instant simulé.
+      while (this.queue.length && this.queue[0].time <= this.now) {
+        const event = this.queue.shift();
+        boundary = boundary || event.boundary;
+        event.run(this);
+        if (++processed > MAX_EVENTS_PER_ADVANCE) throw new Error('Simulation emballée : trop d\'évènements');
+      }
+      if (boundary && this.stepping && this.state === SimState.PLAYING) {
+        this.stepping = false;
+        if (this.queue.length === 0 && !this._askForMore()) this._finish();
+        else this.machine.to(SimState.PAUSED);
+        break;
       }
     }
-    return top;
+    this.bus.emit(Topics.CLOCK, { now: this.now });
   }
 
-  /** Retire du sommet les actions annulées, pour que heap[0] soit la prochaine vraie action. */
-  function skipCancelled() {
-    while (heap.length && !live.has(heap[0].seq)) pop();
+  _askForMore() {
+    return !!(this.onIdle && this.onIdle() === true && this.queue.length > 0);
   }
 
-  /** Joue toutes les actions d'instant ≤ limit. */
-  function runUntil(limit) {
-    let count = 0;
-    let sameInstant = 0; // le garde-fou compte les actions d'un MÊME instant, pas de toute l'avance
-    for (skipCancelled(); heap.length && heap[0].time <= limit; skipCancelled()) {
-      sameInstant = heap[0].time === clock && count > 0 ? sameInstant + 1 : 1;
-      if (sameInstant > MAX_ACTIONS_PER_ADVANCE) {
-        throw new Error(`moteur : plus de ${MAX_ACTIONS_PER_ADVANCE} actions à t=${clock} (boucle infinie ?)`);
-      }
-      count++;
-      const item = pop();
-      live.delete(item.seq);
-      clock = item.time;
-      item.action();
-    }
-    return count;
+  _finish() {
+    this.stepping = false;
+    this.machine.to(SimState.FINISHED);
+    this.bus.emit(Topics.FINISHED, { now: this.now });
   }
-
-  return {
-    /** Instant simulé courant (ms). */
-    now: () => clock,
-
-    /**
-     * Programme une action à un instant absolu (≥ maintenant).
-     * @returns {number} numéro de l'action, à passer à cancel()
-     */
-    schedule(time, action) {
-      if (!Number.isFinite(time)) throw new TypeError('moteur : instant non numérique');
-      if (time < clock) throw new RangeError(`moteur : impossible de programmer dans le passé (${time} < ${clock})`);
-      if (typeof action !== 'function') throw new TypeError('moteur : action doit être une fonction');
-      const id = seq++;
-      push({ time, seq: id, action });
-      live.add(id);
-      return id;
-    },
-
-    /**
-     * Annule une action pas encore jouée.
-     * @returns {boolean} vrai si elle était encore programmée
-     */
-    cancel(id) {
-      return live.delete(id);
-    },
-
-    pending: () => live.size,
-    hasPending: () => live.size > 0,
-    nextTime() {
-      skipCancelled();
-      return heap.length ? heap[0].time : null;
-    },
-
-    /**
-     * Avance l'horloge jusqu'à `time` en jouant tout ce qui est prévu d'ici là.
-     * Utilisé par la lecture continue (time = maintenant + durée de l'image × vitesse).
-     * @returns {number} nombre d'actions jouées
-     */
-    advanceTo(time) {
-      if (!Number.isFinite(time)) throw new TypeError('moteur : instant non numérique');
-      const count = runUntil(time);
-      clock = Math.max(clock, time);
-      return count;
-    },
-
-    /**
-     * Pas à pas : saute à l'instant du prochain évènement et joue tout ce qui s'y passe
-     * (y compris ce que ces actions programment au même instant).
-     * @returns {boolean} faux s'il n'y avait plus rien à jouer
-     */
-    stepNext() {
-      skipCancelled();
-      if (!heap.length) return false;
-      runUntil(heap[0].time);
-      return true;
-    },
-
-    /** Vide la file et remet l'horloge à 0 (réinitialisation). */
-    clear() {
-      heap = [];
-      live = new Set();
-      clock = 0;
-      seq = 0;
-    },
-  };
 }

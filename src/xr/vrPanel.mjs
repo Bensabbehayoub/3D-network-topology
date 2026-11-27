@@ -1,108 +1,226 @@
-// Pôle xr : panneau de commandes 3D de la session VR.
+// Panneau de contrôle visible en VR.
 //
-// Mêmes commandes que la barre HTML (lecture, pause, pas à pas, vitesse, réinitialisation, état,
-// temps simulé) : le panneau réutilise le contrôleur de src/ui/controls.mjs, donc les mêmes
-// appels à app.sim et les mêmes règles d'activation (app.sim.isAllowed). Seul l'affichage
-// change : un canvas dessiné ici, visé par le rayon des manettes (controllers.mjs).
+// Dans le casque, la page HTML disparaît : les boutons et les explications doivent donc
+// exister dans la scène 3D. Le panneau est un rectangle dont la texture est un canevas 2D
+// redessiné à chaque changement (état, explication, sélection). Un rayon qui touche le
+// rectangle donne des coordonnées (u, v) : on en déduit le bouton visé.
 
-import { createControlsController } from '../ui/controls.mjs';
-import { createCanvasPanel, drawBackground, FONT, MONO, PALETTE, roundedRect } from './canvasPanel.mjs';
-import { CONTROL_PANEL, controlAction, hitTest, panelPlane } from './panelLayout.mjs';
+import * as THREE from 'three';
+import { Topics } from '../sim/events.mjs';
+import { formatNote, localize, onLangChange, registerStrings, t } from '../ui/i18n.mjs';
 
-const STATUS_COLORS = { playing: PALETTE.playing, paused: PALETTE.hover, finished: PALETTE.accent, unavailable: PALETTE.danger };
+const WIDTH = 1024;
+const HEIGHT = 640;
+const PANEL_WIDTH = 1.15; // mètres
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const SPEEDS = [0.25, 0.5, 1, 2, 4];
 
-/**
- * Dessine le panneau (séparé de Three.js : testé avec un faux contexte 2D).
- * @param {CanvasRenderingContext2D} ctx
- * @param {ReturnType<import('../ui/controls.mjs').controlsView>} view état des commandes
- * @param {string | null} hoverId bouton visé par une manette
- */
-export function drawControlPanel(ctx, view, hoverId = null, layout = CONTROL_PANEL) {
-  drawBackground(ctx, layout);
-  ctx.textBaseline = 'middle';
+registerStrings({
+  fr: {
+    'vr.play': 'Lecture', 'vr.pause': 'Pause', 'vr.step': 'Pas à pas', 'vr.reset': 'Réinit.', 'vr.exit': 'Quitter',
+    'vr.hint': 'Visez un bouton, un équipement ou un paquet, puis appuyez sur la gâchette.',
+    'vr.state.ready': 'Prêt', 'vr.state.playing': 'Lecture', 'vr.state.paused': 'En pause', 'vr.state.finished': 'Terminé',
+  },
+  en: {
+    'vr.play': 'Play', 'vr.pause': 'Pause', 'vr.step': 'Step', 'vr.reset': 'Reset', 'vr.exit': 'Exit',
+    'vr.hint': 'Aim at a button, a device or a packet, then pull the trigger.',
+    'vr.state.ready': 'Ready', 'vr.state.playing': 'Playing', 'vr.state.paused': 'Paused', 'vr.state.finished': 'Finished',
+  },
+});
 
-  // Ligne d'état : pastille, libellé, temps simulé, erreur éventuelle.
-  const { status } = layout;
-  const middle = status.y + status.h / 2;
-  ctx.beginPath();
-  ctx.arc(status.x + 34, middle, 16, 0, Math.PI * 2);
-  ctx.fillStyle = STATUS_COLORS[view.status] ?? PALETTE.muted;
-  ctx.fill();
-  ctx.textAlign = 'left';
-  ctx.fillStyle = PALETTE.text;
-  ctx.font = `600 52px ${FONT}`;
-  ctx.fillText(view.statusLabel, status.x + 68, middle);
-  ctx.textAlign = 'right';
-  ctx.font = `48px ${MONO}`;
-  ctx.fillStyle = view.error ? PALETTE.danger : PALETTE.muted;
-  ctx.fillText(view.error ? 'Erreur de la simulation' : `t = ${view.time}`, status.x + status.w - 12, middle);
+/** Rectangles des boutons, en pixels du canevas. */
+const BUTTONS = [
+  { id: 'toggle', x: 24, w: 212 },
+  { id: 'step', x: 248, w: 212 },
+  { id: 'reset', x: 472, w: 180 },
+  { id: 'speed', x: 664, w: 150 },
+  { id: 'exit', x: 826, w: 174 },
+].map((button) => ({ ...button, y: HEIGHT - 124, h: 100 }));
 
-  // Boutons.
-  ctx.textAlign = 'center';
-  for (const button of layout.buttons) {
-    const enabled = controlAction(button.id, view) !== null;
-    const primary = button.id === 'play';
-    roundedRect(ctx, button.x, button.y, button.w, button.h, 22);
-    ctx.fillStyle = primary && enabled ? PALETTE.accent : PALETTE.surface;
-    ctx.globalAlpha = enabled ? 1 : 0.4;
-    ctx.fill();
-    ctx.lineWidth = hoverId === button.id && enabled ? 8 : 3;
-    ctx.strokeStyle = hoverId === button.id && enabled ? PALETTE.hover : PALETTE.border;
-    ctx.stroke();
-    ctx.fillStyle = primary && enabled ? PALETTE.accentText : PALETTE.text;
-    ctx.font = button.label.length === 1 ? `600 96px ${FONT}` : `600 44px ${FONT}`;
-    ctx.fillText(button.label, button.x + button.w / 2, button.y + button.h / 2);
-    ctx.globalAlpha = 1;
+/** Découpe un texte en lignes qui tiennent dans `maxWidth`. */
+function wrap(context, text, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const word of String(text).split(/\s+/)) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (context.measureText(candidate).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
   }
-
-  // Vitesse courante, entre les boutons − et +.
-  const { speed } = layout;
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = `30px ${FONT}`;
-  ctx.fillText('Vitesse', speed.x + speed.w / 2, speed.y + 56);
-  ctx.fillStyle = PALETTE.text;
-  ctx.font = `600 50px ${MONO}`;
-  ctx.fillText(view.speedLabel, speed.x + speed.w / 2, speed.y + 130);
+  if (line) lines.push(line);
+  return lines;
 }
 
 /**
- * @param {object} app objet partagé (app.sim)
- * @param {{ documentRef?: Document }} [options]
- * @returns {{ mesh: object, setPose(pose: object): void, getPlane(): object,
- *   hover(u: number | null, v?: number): void, press(u: number, v: number): boolean, dispose(): void }}
+ * @param {Object} app     { sim, render }
+ * @param {Function} exit  appelé par le bouton « Quitter »
  */
-export function createVrControlPanel(app, { documentRef } = {}) {
-  const panel = createCanvasPanel(CONTROL_PANEL, { documentRef, name: 'Commandes VR' });
-  let hoverId = null;
-  let view = null;
+export function createVRPanel(app, exit) {
+  const { sim } = app;
+  const canvas = document.createElement('canvas');
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+  const context = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const geometry = new THREE.PlaneGeometry(PANEL_WIDTH, PANEL_WIDTH * HEIGHT / WIDTH);
+  const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true });
+  const object = new THREE.Mesh(geometry, material);
+  // À gauche de l'utilisateur, à hauteur des yeux, tourné vers lui.
+  object.position.set(-1.05, 1.35, -1.2);
+  object.rotation.y = Math.atan2(1.05, 1.2);
+  object.name = 'vr-panel';
 
-  const redraw = () => {
-    drawControlPanel(panel.ctx, view, hoverId);
-    panel.commit();
+  let message = null;  // dernière explication de la simulation
+  let detail = null;   // lignes décrivant l'objet sélectionné
+  let hovered = null;  // bouton survolé par un rayon
+
+  const label = (id) => {
+    if (id === 'toggle') return t(sim.can('pause') ? 'vr.pause' : 'vr.play');
+    if (id === 'speed') return `×${sim.speed}`;
+    return t('vr.' + id);
   };
-  const controller = createControlsController(app, { onChange: (next) => { view = next; redraw(); } });
-  view = controller.getView();
-  redraw();
+  const enabled = (id) => {
+    if (id === 'toggle') return sim.can('pause') || sim.can('play');
+    if (id === 'step') return sim.can('step');
+    return true;
+  };
 
-  return {
-    mesh: panel.mesh,
-    setPose: panel.setPose,
-    getPlane: () => panelPlane(panel.mesh.matrixWorld.elements, CONTROL_PANEL.width, CONTROL_PANEL.height),
-    /** Survol par le rayon d'une manette (u = null : plus de survol). */
-    hover(u, v) {
-      const next = u === null ? null : hitTest(CONTROL_PANEL, u, v);
-      if (next === hoverId) return;
-      hoverId = next;
-      redraw();
+  function draw() {
+    context.clearRect(0, 0, WIDTH, HEIGHT);
+    context.fillStyle = 'rgba(11, 18, 32, 0.94)';
+    context.beginPath();
+    context.roundRect(0, 0, WIDTH, HEIGHT, 28);
+    context.fill();
+    context.strokeStyle = '#38bdf8';
+    context.lineWidth = 4;
+    context.stroke();
+
+    // En-tête : titre du scénario, état et temps simulé.
+    context.textBaseline = 'top';
+    context.textAlign = 'left';
+    context.fillStyle = '#f1f5f9';
+    context.font = `600 40px ${FONT}`;
+    context.fillText(sim.scenario ? localize(sim.scenario.title) : '3D Network Topology', 32, 26, WIDTH - 330);
+    context.textAlign = 'right';
+    context.fillStyle = '#7dd3fc';
+    context.font = `32px ${FONT}`;
+    context.fillText(`${t('vr.state.' + sim.state)} · ${(sim.now / 1000).toFixed(1)} s`, WIDTH - 32, 32);
+
+    // Corps : l'explication courante, puis l'objet sélectionné.
+    context.textAlign = 'left';
+    context.font = `30px ${FONT}`;
+    context.fillStyle = '#e2e8f0';
+    let y = 96;
+    const text = message ? formatNote(sim, message) : t('vr.hint');
+    for (const line of wrap(context, text, WIDTH - 64).slice(0, detail ? 5 : 9)) {
+      context.fillText(line, 32, y);
+      y += 40;
+    }
+    if (detail) {
+      y = Math.max(y + 12, 318);
+      context.fillStyle = '#1e293b';
+      context.beginPath();
+      context.roundRect(24, y - 10, WIDTH - 48, HEIGHT - 150 - y + 10, 14);
+      context.fill();
+      context.font = `26px ui-monospace, Menlo, Consolas, monospace`;
+      detail.slice(0, 5).forEach((line, index) => {
+        context.fillStyle = index === 0 ? '#fde68a' : '#cbd5e1';
+        context.fillText(line, 40, y + index * 34, WIDTH - 80);
+      });
+    }
+
+    // Pied : les boutons.
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    for (const button of BUTTONS) {
+      const active = enabled(button.id);
+      context.fillStyle = !active ? '#1e293b' : hovered === button.id ? '#0ea5e9' : button.id === 'exit' ? '#7f1d1d' : '#1d4ed8';
+      context.beginPath();
+      context.roundRect(button.x, button.y, button.w, button.h, 18);
+      context.fill();
+      context.fillStyle = active ? '#ffffff' : '#64748b';
+      context.font = `600 34px ${FONT}`;
+      context.fillText(label(button.id), button.x + button.w / 2, button.y + button.h / 2, button.w - 16);
+    }
+    texture.needsUpdate = true;
+  }
+
+  /** Lignes décrivant l'équipement ou le paquet sélectionné. */
+  function describe(event) {
+    if (event.kind === 'device') {
+      const device = sim.device(event.id);
+      if (!device) return null;
+      return [device.name, ...device.interfaces.filter((iface) => iface.mac || iface.ip)
+        .map((iface) => `${iface.name}  ${iface.ip ? iface.ip + '/' + iface.prefix : '—'}  ${iface.mac || ''}`)];
+    }
+    if (event.kind === 'packet') {
+      const packet = event.packet;
+      const lines = [packet.label, `MAC  ${packet.eth.src} → ${packet.eth.dst}`];
+      if (packet.ip) lines.push(`IP   ${packet.ip.src} → ${packet.ip.dst}   TTL ${packet.ip.ttl}`);
+      if (packet.tcp) lines.push(`TCP  ${packet.tcp.srcPort} → ${packet.tcp.dstPort}  [${packet.tcp.flags.join(',')}] seq=${packet.tcp.seq} ack=${packet.tcp.ack}`);
+      if (packet.udp) lines.push(`UDP  ${packet.udp.srcPort} → ${packet.udp.dstPort}`);
+      if (packet.arp) lines.push(`ARP  ${packet.arp.op}  ${packet.arp.senderIp} → ${packet.arp.targetIp}`);
+      return lines;
+    }
+    return null;
+  }
+
+  const unsubscribe = [
+    sim.on(Topics.STATE, draw),
+    sim.on(Topics.SPEED, draw),
+    sim.on(Topics.PACKET_SEND, (event) => { if (event.notes[0]) { message = event.notes[0]; draw(); } }),
+    sim.on(Topics.NOTE, (event) => { if (event.notes[0]) { message = event.notes[0]; draw(); } }),
+    sim.on(Topics.RESET, () => { message = null; detail = null; draw(); }),
+    sim.on(Topics.SCENARIO_LOADED, draw),
+    sim.on(Topics.SELECT, (event) => { detail = describe(event); draw(); }),
+    onLangChange(draw),
+  ];
+  // Le temps affiché est rafraîchi deux fois par seconde, pas à chaque image.
+  let shownTime = -1;
+  const offFrame = app.render.onFrame(() => {
+    const half = Math.floor(sim.now / 500);
+    if (half !== shownTime) { shownTime = half; draw(); }
+  });
+
+  const panel = {
+    object,
+    /** Bouton situé aux coordonnées de texture (u, v), ou null. */
+    buttonAt(uv) {
+      const x = uv.x * WIDTH;
+      const y = (1 - uv.y) * HEIGHT;
+      const button = BUTTONS.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+      return button ? button.id : null;
     },
-    /** Gâchette pressée sur le point (u, v) : exécute la commande du bouton visé. */
-    press(u, v) {
-      const action = controlAction(hitTest(CONTROL_PANEL, u, v), view);
-      return action ? controller.run(action.control, action.value) : false;
+    /** Intersection d'un rayon avec le panneau : { distance, button } ou null. */
+    intersect(raycaster) {
+      const hit = raycaster.intersectObject(object, false)[0];
+      return hit ? { distance: hit.distance, point: hit.point, button: panel.buttonAt(hit.uv) } : null;
+    },
+    hover(id) {
+      if (id !== hovered) { hovered = id; draw(); }
+    },
+    /** Exécute le bouton : mêmes commandes que l'interface HTML. */
+    press(id) {
+      if (id === 'toggle') sim.execute('toggle');
+      else if (id === 'step') sim.execute('step');
+      else if (id === 'reset') sim.execute('reset');
+      else if (id === 'speed') sim.execute('speed', SPEEDS[(SPEEDS.indexOf(sim.speed) + 1) % SPEEDS.length]);
+      else if (id === 'exit') exit();
+      draw();
     },
     dispose() {
-      controller.destroy();
-      panel.dispose();
+      for (const off of unsubscribe) off();
+      offFrame();
+      geometry.dispose();
+      material.dispose();
+      texture.dispose();
     },
   };
+
+  draw();
+  return panel;
 }

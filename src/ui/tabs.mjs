@@ -1,62 +1,69 @@
-// Ramy (phase 6) : onglets du panneau « Explications | Recommandations » (index.html).
+// Onglets de la colonne de droite (demande du superviseur : diagnostic, puis éditeur).
 //
-// Motif ARIA « tabs » : un seul onglet actif (aria-selected, tabindex 0), les flèches gauche et
-// droite, Début et Fin passent d'un onglet à l'autre, le panneau associé est seul visible.
-// Les onglets sont écrits dans index.html (textes fixes) ; ce module ne fait que les relier.
+// La colonne garde ses zones habituelles (explications, équipement, inspecteur, journal) ;
+// les onglets ne font que montrer un groupe de zones à la fois. Chaque module ajoute son
+// onglet : tabs.add({ id, label, panels: ['diagnostic'] }). Un badge peut s'afficher à côté
+// du nom (ex. nombre d'erreurs du diagnostic).
 
-/** Onglet suivant pour une touche du clavier, ou null (fonction pure). */
-export function nextTabIndex(key, index, count) {
-  if (key === 'ArrowRight') return (index + 1) % count;
-  if (key === 'ArrowLeft') return (index - 1 + count) % count;
-  if (key === 'Home') return 0;
-  if (key === 'End') return count - 1;
-  return null;
-}
+import { el } from './dom.mjs';
+import { onLangChange, registerStrings, t } from './i18n.mjs';
 
-/**
- * @param {{ querySelectorAll(selector: string): Iterable<object>, getElementById(id: string): object | null }} root
- * @param {string} [selector] onglets à relier
- * @returns {{ select(panelId: string): boolean, selected(): string | null, onChange(listener): () => void }}
- */
-export function attachTabs(root, selector = '.panel-tablist [role="tab"]') {
-  const tabs = typeof root?.querySelectorAll === 'function' ? [...root.querySelectorAll(selector)] : [];
+registerStrings({
+  fr: { 'tabs.label': 'Vues du panneau', 'tabs.play': 'Lecture' },
+  en: { 'tabs.label': 'Panel views', 'tabs.play': 'Playback' },
+});
+
+export function initTabs(app, side = document.querySelector('aside.side')) {
+  const bar = el('nav', { class: 'tabs', role: 'tablist', 'aria-label': t('tabs.label') });
+  side.prepend(bar);
+  const tabs = new Map(); // id -> { label, panels, button, badge }
   const listeners = new Set();
-  let current = tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')?.getAttribute('aria-controls') ?? null;
+  let current = null;
 
-  const select = (panelId, { focus = false } = {}) => {
-    const target = tabs.find((tab) => tab.getAttribute('aria-controls') === panelId);
-    if (!target) return false;
-    for (const tab of tabs) {
-      const active = tab === target;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-      const panel = root.getElementById(tab.getAttribute('aria-controls'));
-      if (panel) panel.hidden = !active;
+  function select(id) {
+    if (!tabs.has(id)) return;
+    current = id;
+    for (const [key, tab] of tabs) {
+      const active = key === id;
+      tab.button.setAttribute('aria-selected', String(active));
+      tab.button.classList.toggle('active', active);
+      for (const panel of tab.panels) {
+        const node = document.getElementById(panel);
+        if (node) node.hidden = !active;
+      }
     }
-    if (focus) target.focus();
-    if (current !== panelId) {
-      current = panelId;
-      for (const listener of [...listeners]) listener(panelId);
-    }
-    return true;
-  };
+    for (const listener of listeners) listener(id);
+  }
 
-  tabs.forEach((tab, index) => {
-    tab.addEventListener('click', () => select(tab.getAttribute('aria-controls')));
-    tab.addEventListener('keydown', (event) => {
-      const next = nextTabIndex(event.key, index, tabs.length);
-      if (next === null) return;
-      event.preventDefault();
-      select(tabs[next].getAttribute('aria-controls'), { focus: true });
-    });
+  function add({ id, label, panels }) {
+    const badge = el('span', { class: 'tab-badge', hidden: true });
+    const button = el('button', { type: 'button', role: 'tab', class: 'tab', id: `tab-${id}`, onclick: () => select(id) }, el('span', {}, t(label)), badge);
+    bar.append(button);
+    tabs.set(id, { label, panels, button, badge });
+    if (current === null) select(id);
+    else for (const panel of panels) { const node = document.getElementById(panel); if (node) node.hidden = true; }
+    return button;
+  }
+
+  /** Affiche un petit nombre à côté du nom de l'onglet (0 ou null : rien). */
+  function badge(id, value, kind = '') {
+    const tab = tabs.get(id);
+    if (!tab) return;
+    tab.badge.hidden = !value;
+    tab.badge.textContent = value ? String(value) : '';
+    tab.badge.className = `tab-badge ${kind}`;
+  }
+
+  onLangChange(() => {
+    bar.setAttribute('aria-label', t('tabs.label'));
+    for (const tab of tabs.values()) tab.button.firstChild.textContent = t(tab.label);
   });
 
+  add({ id: 'play', label: 'tabs.play', panels: ['explanations', 'info', 'inspector', 'journal'] });
+
   return {
-    select: (panelId) => select(panelId),
-    selected: () => current,
-    onChange(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    add, select, badge,
+    get current() { return current; },
+    onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   };
 }

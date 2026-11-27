@@ -1,313 +1,122 @@
-// Ramy : barre de commandes de la simulation (lecture, pause, pas à pas, vitesse, réinitialisation).
-//
-// S2 : chaque bouton appelle une commande de app.sim (patron Command, côté moteur) et n'est
-// activé que si app.sim.isAllowed(commande) le permet dans l'état courant (patron State).
-// L'affichage est rafraîchi à chaque TOPICS.STATE (état, vitesse) et TOPICS.TICK (temps simulé,
-// qui avance pendant la lecture sans changer d'état).
-//
-// Découpage pour les tests sous Node (pas de DOM) :
-//   controlsView()             état d'affichage calculé à partir de getState() et isAllowed() (pur)
-//   createControlsController() commandes, abonnements au bus et raccourcis clavier, sans DOM
-//   mount()                    écrit la barre dans #controls et la relie au contrôleur
+// Commandes de la simulation : Lecture, Pause, Pas à pas, Vitesse, Réinitialiser.
+// Chaque bouton exécute une commande du moteur (patron Command) ; l'état du moteur
+// décide quels boutons sont actifs. Raccourcis : Espace, flèche droite, R.
+// En fin de barre, la qualité de l'image (Auto / Basse / Haute) passe par l'API de rendu.
 
-import { COMMANDS, MAX_SPEED, MIN_SPEED, STATUS, TOPICS } from '../../simulation.mjs';
-import { isEditable, isSpace } from './keyboard.mjs';
+import { Topics } from '../sim/events.mjs';
+import { el } from './dom.mjs';
+import { applyI18n, onLangChange, registerStrings, t } from './i18n.mjs';
 
-/** Pas du curseur de vitesse. */
-export const SPEED_STEP = 0.25;
+const SPEEDS = [0.25, 0.5, 1, 2, 4];
 
-/** Méthodes de app.sim dont la barre a besoin : sans elles, tout reste désactivé. */
-const REQUIRED_METHODS = ['play', 'pause', 'step', 'setSpeed', 'reset', 'getState', 'isAllowed', 'on'];
-
-/** Libellés affichés pour chaque état du moteur. */
-export const STATUS_LABELS = Object.freeze({
-  [STATUS.IDLE]: 'Aucun scénario',
-  [STATUS.READY]: 'Prêt',
-  [STATUS.PLAYING]: 'En lecture',
-  [STATUS.PAUSED]: 'En pause',
-  [STATUS.FINISHED]: 'Terminé',
+registerStrings({
+  fr: {
+    'ctl.play': 'Lecture', 'ctl.pause': 'Pause', 'ctl.step': 'Pas à pas', 'ctl.reset': 'Réinitialiser',
+    'ctl.speed': 'Vitesse', 'ctl.time': 'Temps simulé',
+    'ctl.play.tip': 'Lecture (Espace)', 'ctl.pause.tip': 'Pause (Espace)',
+    'ctl.step.tip': 'Avancer jusqu\'à la prochaine arrivée de paquet (→)', 'ctl.reset.tip': 'Revenir au début (R)',
+    'state.ready': 'Prêt', 'state.playing': 'Lecture', 'state.paused': 'En pause', 'state.finished': 'Terminé',
+    'ctl.quality': 'Qualité', 'ctl.quality.tip': 'Qualité de l\'image. Auto : selon l\'appareil. Haute : ombres portées, image plus fine. Basse : pour téléphone et casque VR.',
+    'quality.auto': 'Auto ({level})', 'quality.low': 'Basse', 'quality.high': 'Haute',
+  },
+  en: {
+    'ctl.play': 'Play', 'ctl.pause': 'Pause', 'ctl.step': 'Step', 'ctl.reset': 'Reset',
+    'ctl.speed': 'Speed', 'ctl.time': 'Simulated time',
+    'ctl.play.tip': 'Play (Space)', 'ctl.pause.tip': 'Pause (Space)',
+    'ctl.step.tip': 'Advance to the next packet arrival (→)', 'ctl.reset.tip': 'Back to the start (R)',
+    'state.ready': 'Ready', 'state.playing': 'Playing', 'state.paused': 'Paused', 'state.finished': 'Finished',
+    'ctl.quality': 'Quality', 'ctl.quality.tip': 'Image quality. Auto: depends on the device. High: cast shadows, sharper image. Low: for phones and VR headsets.',
+    'quality.auto': 'Auto ({level})', 'quality.low': 'Low', 'quality.high': 'High',
+  },
 });
 
-const UNAVAILABLE = 'unavailable';
-const UNAVAILABLE_LABEL = 'Moteur indisponible';
-
-/** Commande du moteur associée à chaque contrôle de la barre. */
-const CONTROL_COMMANDS = Object.freeze({
-  play: COMMANDS.PLAY,
-  pause: COMMANDS.PAUSE,
-  step: COMMANDS.STEP,
-  speed: COMMANDS.SET_SPEED,
-  reset: COMMANDS.RESET,
-});
-
-/** Nombre décimal à la française : 0.25 → "0,25", 2 → "2". */
-const frenchNumber = (value, digits) => {
-  const text = digits === undefined ? String(Number(value.toFixed(2))) : value.toFixed(digits);
-  return text.replace('.', ',');
+const ICONS = {
+  play: 'M8 5v14l11-7z',
+  pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
+  step: 'M6 5v14l9-7zM16 5h3v14h-3z',
+  reset: 'M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
 };
 
-/** @returns {boolean} app.sim expose-t-il tout ce dont la barre a besoin ? */
-export function isSimUsable(sim) {
-  return REQUIRED_METHODS.every((name) => typeof sim?.[name] === 'function');
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
 }
 
-/** Ramène une vitesse dans [MIN_SPEED, MAX_SPEED] ; NaN si la valeur n'est pas un nombre. */
-export function clampSpeed(value) {
-  const speed = Number(value);
-  if (!Number.isFinite(speed)) return Number.NaN;
-  return Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
-}
+export function initControls(app, slot = document.getElementById('controls')) {
+  const { sim } = app;
 
-/** 2 → "×2", 0.25 → "×0,25" */
-export function formatSpeed(speed) {
-  return Number.isFinite(speed) ? `×${frenchNumber(speed)}` : '×—';
-}
+  const button = (name, primary = false) => el('button', {
+    type: 'button',
+    class: 'btn' + (primary ? ' btn-primary' : ''),
+    'data-command': name,
+    'data-i18n-title': `ctl.${name}.tip`,
+    onclick: () => sim.execute(name),
+  }, icon(name), el('span', { 'data-i18n': `ctl.${name}` }));
 
-/** Temps simulé en ms → "1,2 s" */
-export function formatTime(ms) {
-  return Number.isFinite(ms) ? `${frenchNumber(ms / 1000, 1)} s` : '— s';
-}
+  const buttons = { play: button('play', true), pause: button('pause'), step: button('step'), reset: button('reset') };
+  const speed = el('select', { id: 'speed', onchange: (event) => sim.execute('speed', event.target.value) },
+    SPEEDS.map((value) => el('option', { value }, `×${value}`)));
+  // Qualité de l'image : seulement si le rendu la propose (le faux rendu des tests, non).
+  const render = app.render && typeof app.render.setQuality === 'function' ? app.render : null;
+  const quality = render ? el('select', {
+    id: 'quality',
+    onchange: (event) => { render.setQuality(event.target.value); refreshQuality(); },
+  }, ['auto', 'low', 'high'].map((value) => el('option', { value }))) : null;
+  const badge = el('span', { class: 'state-badge', id: 'sim-state' });
+  const clock = el('span', { class: 'clock', id: 'sim-clock', 'data-i18n-title': 'ctl.time' });
 
-/**
- * État d'affichage de la barre (fonction pure).
- * @param {object | null} state valeur de app.sim.getState(), ou null si le moteur est absent
- * @param {(command: string) => boolean} [isAllowed] app.sim.isAllowed
- * @returns {{ status: string, statusLabel: string, time: string, speed: number, speedLabel: string,
- *   error: string | null, enabled: Record<'play'|'pause'|'step'|'speed'|'reset', boolean> }}
- */
-export function controlsView(state, isAllowed) {
-  const usable = state && typeof state === 'object' && typeof isAllowed === 'function';
-  const allowed = (command) => {
-    if (!usable) return false;
-    try {
-      return Boolean(isAllowed(command));
-    } catch {
-      return false;
-    }
-  };
-  const enabled = {};
-  for (const [control, command] of Object.entries(CONTROL_COMMANDS)) enabled[control] = allowed(command);
+  slot.replaceChildren(
+    badge,
+    el('div', { class: 'btn-group' }, buttons.play, buttons.pause, buttons.step),
+    el('label', { class: 'speed' }, el('span', { 'data-i18n': 'ctl.speed' }), speed),
+    buttons.reset,
+    clock,
+    ...(quality ? [el('label', { class: 'speed quality', 'data-i18n-title': 'ctl.quality.tip' }, el('span', { 'data-i18n': 'ctl.quality' }), quality)] : []),
+  );
 
-  if (!usable) {
-    return { status: UNAVAILABLE, statusLabel: UNAVAILABLE_LABEL, time: formatTime(Number.NaN),
-      speed: 1, speedLabel: formatSpeed(1), error: null, enabled };
-  }
-  const speed = Number.isFinite(clampSpeed(state.speed)) ? clampSpeed(state.speed) : 1;
-  return {
-    status: String(state.status),
-    statusLabel: STATUS_LABELS[state.status] ?? String(state.status),
-    time: formatTime(state.time),
-    speed,
-    speedLabel: formatSpeed(speed),
-    error: state.error ? String(state.error) : null,
-    enabled,
-  };
-}
-
-/**
- * Contrôleur de la barre, sans DOM : commandes, abonnements au bus, raccourcis clavier.
- * @param {object} [app] objet partagé (app.sim peut manquer)
- * @param {{ onChange?: (view: ReturnType<typeof controlsView>) => void }} [options]
- */
-export function createControlsController(app, { onChange } = {}) {
-  const sim = app?.sim;
-  const usable = isSimUsable(sim);
-
-  const compute = () => {
-    if (!usable) return controlsView(null);
-    try {
-      return controlsView(sim.getState(), (command) => sim.isAllowed(command));
-    } catch (error) {
-      console.error('Commandes : état du moteur illisible :', error);
-      return controlsView(null);
-    }
-  };
-
-  let view = compute();
-  const refresh = () => {
-    view = compute();
-    onChange?.(view);
-    return view;
-  };
-
-  const unsubscribers = [];
-  if (usable) {
-    for (const topic of [TOPICS.STATE, TOPICS.TICK]) {
-      const off = sim.on(topic, refresh);
-      if (typeof off === 'function') unsubscribers.push(off);
+  function refreshQuality() {
+    if (!quality) return;
+    const { setting, auto } = render.quality;
+    quality.value = setting;
+    for (const option of quality.options) {
+      option.textContent = option.value === 'auto' ? t('quality.auto', { level: t('quality.' + auto).toLowerCase() }) : t('quality.' + option.value);
     }
   }
 
-  /**
-   * Exécute une commande de la barre.
-   * @param {'play'|'pause'|'step'|'reset'|'speed'} control
-   * @param {number} [value] vitesse demandée (control = 'speed')
-   * @returns {boolean} la commande a-t-elle été exécutée ?
-   */
-  function run(control, value) {
-    if (!usable) return false;
-    try {
-      switch (control) {
-        case 'play': return sim.play() === true;
-        case 'pause': return sim.pause() === true;
-        case 'step': return sim.step() === true;
-        case 'reset': return sim.reset() === true;
-        case 'speed': {
-          const speed = clampSpeed(value);
-          return Number.isFinite(speed) ? sim.setSpeed(speed) === true : false;
-        }
-        default: return false;
-      }
-    } catch (error) {
-      // Une erreur du moteur ne doit pas casser l'interface : on l'affiche dans la console.
-      console.error(`Commande "${control}" en échec :`, error);
-      refresh();
-      return false;
-    }
+  function refresh() {
+    for (const [name, element] of Object.entries(buttons)) element.disabled = !sim.can(name);
+    badge.textContent = t('state.' + sim.state);
+    badge.dataset.state = sim.state;
+    speed.value = String(sim.speed);
+    refreshQuality();
+  }
+  let shown = null;
+  function refreshClock() {
+    const text = (sim.now / 1000).toFixed(1) + ' s';
+    if (text !== shown) { clock.textContent = text; shown = text; }
   }
 
-  /** Espace : pause si la lecture est en cours, sinon lecture. */
-  function togglePlay() {
-    if (view.enabled.pause) return run('pause');
-    if (view.enabled.play) return run('play');
-    return false;
-  }
+  sim.on(Topics.STATE, refresh);
+  sim.on(Topics.SPEED, refresh);
+  sim.on(Topics.RESET, refresh);
+  sim.on(Topics.SCENARIO_LOADED, refresh);
+  sim.on(Topics.CLOCK, refreshClock);
+  onLangChange(refresh);
 
-  /**
-   * Raccourcis clavier : Espace = lecture/pause, → = pas à pas, R = réinitialiser.
-   * Ignorés sans moteur, dans un champ de saisie, avec Ctrl/Alt/Cmd (Ctrl+R recharge la page)
-   * et pour Espace sur un bouton (le navigateur le clique déjà).
-   * @param {{ key: string, target?: object, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean }} event
-   * @returns {boolean} la touche est un raccourci de la barre (l'appelant annule alors l'action par défaut)
-   */
-  function handleKey(event) {
-    if (!usable || !event || event.ctrlKey || event.altKey || event.metaKey) return false;
-    const { key, target } = event;
-    if (isEditable(target)) return false;
-    if (isSpace(key)) {
-      if (String(target?.tagName ?? '').toUpperCase() === 'BUTTON') return false;
-      if (!event.repeat) togglePlay();
-      return true;
-    }
-    if (key === 'ArrowRight') {
-      run('step');
-      return true;
-    }
-    if (key === 'r' || key === 'R') {
-      if (!event.repeat) run('reset');
-      return true;
-    }
-    return false;
-  }
-
-  function destroy() {
-    for (const off of unsubscribers.splice(0)) off();
-  }
-
-  return { getView: () => view, refresh, run, togglePlay, handleKey, destroy, usable };
-}
-
-const TEMPLATE = `
-  <div class="controls-buttons">
-    <button type="button" class="btn btn-primary" data-command="play" aria-keyshortcuts="Space" title="Lecture (Espace)" disabled>▶ Lecture</button>
-    <button type="button" class="btn" data-command="pause" aria-keyshortcuts="Space" title="Pause (Espace)" disabled>⏸ Pause</button>
-    <button type="button" class="btn" data-command="step" aria-keyshortcuts="ArrowRight" title="Pas à pas (flèche droite)" disabled>⏭ Pas à pas</button>
-    <label class="field speed-field">
-      Vitesse
-      <input type="range" data-command="speed" min="${MIN_SPEED}" max="${MAX_SPEED}" step="${SPEED_STEP}" value="1" disabled>
-      <output class="speed-value" data-role="speed">${formatSpeed(1)}</output>
-    </label>
-    <button type="button" class="btn" data-command="reset" aria-keyshortcuts="R" title="Réinitialiser (R)" disabled>↺ Réinitialiser</button>
-  </div>
-  <div class="controls-status">
-    <span class="sim-status" data-role="status" data-status="${UNAVAILABLE}" role="status">${UNAVAILABLE_LABEL}</span>
-    <span class="sim-time" title="Temps simulé">t = <span data-role="time">${formatTime(Number.NaN)}</span></span>
-  </div>
-  <p class="controls-error" data-role="error" role="alert" hidden></p>
-`;
-
-/**
- * @param {object} container élément #controls (sous Node : un faux conteneur { innerHTML })
- * @param {object} app objet partagé (app.sim)
- * @returns {object} API du module : getView, refresh, run, destroy
- */
-export function mount(container, app) {
-  container.innerHTML = TEMPLATE;
-
-  // Sous Node (tests) le conteneur n'a pas d'API DOM : la barre est écrite mais non branchée.
-  const hasDom = typeof container.querySelector === 'function';
-  const find = (selector) => (hasDom ? container.querySelector(selector) : null);
-  const buttons = Object.fromEntries(['play', 'pause', 'step', 'reset']
-    .map((name) => [name, find(`button[data-command="${name}"]`)]));
-  const slider = find('input[data-command="speed"]');
-  const speedValue = find('[data-role="speed"]');
-  const statusLabel = find('[data-role="status"]');
-  const timeLabel = find('[data-role="time"]');
-  const errorLabel = find('[data-role="error"]');
-
-  // Valeurs écrites avec textContent : l'erreur vient d'un protocole, donc d'un scénario.
-  const render = (view) => {
-    for (const [name, button] of Object.entries(buttons)) {
-      if (button) button.disabled = !view.enabled[name];
-    }
-    if (slider) {
-      slider.disabled = !view.enabled.speed;
-      if (Number(slider.value) !== view.speed) slider.value = String(view.speed);
-    }
-    if (speedValue) speedValue.textContent = view.speedLabel;
-    if (statusLabel) {
-      statusLabel.textContent = view.statusLabel;
-      statusLabel.dataset.status = view.status;
-    }
-    if (timeLabel) timeLabel.textContent = view.time;
-    if (errorLabel) {
-      errorLabel.hidden = !view.error;
-      errorLabel.textContent = view.error ? `Erreur de la simulation : ${view.error}` : '';
-    }
-  };
-
-  const controller = createControlsController(app, { onChange: render });
-  render(controller.getView());
-
-  const listeners = [];
-  const listen = (target, type, handler) => {
-    if (typeof target?.addEventListener !== 'function') return;
-    target.addEventListener(type, handler);
-    listeners.push(() => target.removeEventListener(type, handler));
-  };
-
-  listen(hasDom ? container : null, 'click', (event) => {
-    const button = event.target?.closest?.('button[data-command]');
-    if (button && !button.disabled) controller.run(button.dataset.command);
-  });
-  listen(slider, 'input', () => controller.run('speed', slider.value));
-
-  // Espace sur un bouton de la barre (resté au focus après un clic) doit faire lecture/pause,
-  // et non « recliquer » ce bouton : on traite la touche comme hors bouton et on bloque le clic
-  // natif, que le navigateur déclenche au relâchement de la touche.
-  const isOwnButton = (target) => String(target?.tagName ?? '').toUpperCase() === 'BUTTON'
-    && typeof container.contains === 'function' && container.contains(target);
-  const doc = container.ownerDocument ?? (hasDom ? globalThis.document : null);
-  listen(doc, 'keydown', (event) => {
-    if (event.defaultPrevented) return;
-    const own = isSpace(event.key) && isOwnButton(event.target);
-    const key = {
-      key: event.key, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey,
-      repeat: event.repeat, target: own ? null : event.target,
-    };
-    if (controller.handleKey(key)) event.preventDefault();
-  });
-  listen(doc, 'keyup', (event) => {
-    if (controller.usable && isSpace(event.key) && isOwnButton(event.target)) event.preventDefault();
+  // Raccourcis clavier, sauf quand l'utilisateur est dans une liste ou un champ.
+  window.addEventListener('keydown', (event) => {
+    if (event.target.closest && event.target.closest('select, input, textarea, button')) return;
+    if (event.code === 'Space') { event.preventDefault(); sim.execute(sim.can('pause') ? 'pause' : 'play'); }
+    else if (event.code === 'ArrowRight') { event.preventDefault(); sim.execute('step'); }
+    else if (event.key === 'r' || event.key === 'R') sim.execute('reset');
   });
 
-  return {
-    getView: controller.getView,
-    refresh: controller.refresh,
-    run: controller.run,
-    destroy() {
-      for (const off of listeners.splice(0)) off();
-      controller.destroy();
-    },
-  };
+  applyI18n(slot);
+  refresh();
+  refreshClock();
 }

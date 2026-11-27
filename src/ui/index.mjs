@@ -1,127 +1,70 @@
-// Pôle ui (Ramy) : monte les modules de l'interface dans leurs points de montage.
+// Démarrage de l'interface : ce fichier lance tous les modules, chacun dans la zone de
+// index.html qui lui est réservée. Un module = un fichier = une zone.
 //
-// Contrat fixé par main.js : `init(app)` est appelé après les pôles sim et render.
-// - app.sim et app.render peuvent être vides ({}) tant que leurs pôles ne sont pas livrés,
-//   ou absents si leur chargement a échoué : l'interface doit rester utilisable sans eux.
-// - La valeur renvoyée est l'API publique du pôle ui ; main.js la range dans app.ui.
-//
-// Le second paramètre ne sert qu'aux tests sous Node (pas de DOM) : main.js ne le passe pas.
+//   #lang-slot      bouton FR/EN           i18n.mjs
+//   #controls       commandes              controls.mjs
+//   #info           équipement sélectionné infoPanel.mjs (+ selection.mjs pour le clic)
+//   #explanations   explications           explanations.mjs
+//   #inspector      champs d'un paquet     inspector.mjs
+//   #journal        messages échangés      journal.mjs
+//   #scenario-slot  choix du scénario      scenarioPicker.mjs
+//   #install-slot   installation PWA       install.mjs
+//   #xr-slot        bouton VR              réservé à src/xr/
+//   #scene (coin)   légende des paquets    packetLegend.mjs (protocoles du scénario, formes)
 
-import { mount as mountControls } from './controls.mjs';
-import { mount as mountExplanations } from './explanations.mjs';
-import { mount as mountInspector } from './inspector.mjs';
-import { mount as mountInstall } from './install.mjs';
-import { mount as mountEditor } from './editor.mjs';
-import { createModeService, mount as mountModeSwitch } from './modeSwitch.mjs';
-import { mount as mountRecommendations } from './recommendations.mjs';
-import { mount as mountScenarioPicker } from './scenarioPicker.mjs';
-import { attachTabs } from './tabs.mjs';
-import { createPacketSelection, PACKET_SELECTED_EVENT } from './packets.mjs';
-import { attachSelection, createSelection, deviceExists, renderHighlighter } from './selection.mjs';
+import { applyI18n, createLangToggle, registerStrings } from './i18n.mjs';
+import { initControls } from './controls.mjs';
+import { initSelection } from './selection.mjs';
+import { initInfoPanel } from './infoPanel.mjs';
+import { initExplanations } from './explanations.mjs';
+import { initInspector } from './inspector.mjs';
+import { initJournal } from './journal.mjs';
+import { initScenarioPicker } from './scenarioPicker.mjs';
+import { initInstall } from './install.mjs';
+import { initTabs } from './tabs.mjs';
+import { initDiagnosticPanel } from './diagnosticPanel.mjs';
+import { initEditorPanel } from './editorPanel.mjs';
+import { createTerminals } from './terminal.mjs';
+import { initLabHud } from './labHud.mjs';
+import { initMissions } from './missions.mjs';
+import { initPacketLegend } from './packetLegend.mjs';
+import { initTechPanel } from './techPanel.mjs';
 
-/**
- * Id des points de montage déclarés dans index.html.
- * Ce sont des contrats d'équipe : #scene est utilisé par le pôle render (Aziz)
- * et #xr-slot par le pôle xr (Ayoub). Ne pas les renommer sans prévenir l'équipe.
- */
-export const MOUNT_POINTS = Object.freeze({
-  scene: 'scene',
-  controls: 'controls',
-  scenarioPicker: 'scenario-picker',
-  inspector: 'inspector',
-  explanations: 'explanations',
-  recommendations: 'recommendations',
-  mode: 'mode-slot',
-  editor: 'editor',
-  xr: 'xr-slot',
-  install: 'install-slot',
+registerStrings({
+  fr: {
+    'app.title': '3D Network Topology',
+    'scene.hint': 'Glisser : tourner · Molette ou pincement : zoomer · Clic droit ou deux doigts : déplacer',
+    'scene.label': 'Scène 3D de la topologie réseau',
+  },
+  en: {
+    'app.title': '3D Network Topology',
+    'scene.hint': 'Drag: rotate · Wheel or pinch: zoom · Right-click or two fingers: pan',
+    'scene.label': '3D scene of the network topology',
+  },
 });
 
-// Modules montés par ce pôle, dans l'ordre d'affichage.
-// selection.mjs n'a pas de zone à lui : il est créé à part.
-const MODULES = [
-  { name: 'mode', id: MOUNT_POINTS.mode, mount: mountModeSwitch },
-  { name: 'scenarioPicker', id: MOUNT_POINTS.scenarioPicker, mount: mountScenarioPicker },
-  { name: 'controls', id: MOUNT_POINTS.controls, mount: mountControls },
-  { name: 'inspector', id: MOUNT_POINTS.inspector, mount: mountInspector },
-  { name: 'explanations', id: MOUNT_POINTS.explanations, mount: mountExplanations },
-  { name: 'recommendations', id: MOUNT_POINTS.recommendations, mount: mountRecommendations },
-  { name: 'editor', id: MOUNT_POINTS.editor, mount: mountEditor },
-  { name: 'install', id: MOUNT_POINTS.install, mount: mountInstall },
-];
-
 /**
- * Démarre l'interface.
- * @param {object} [app] objet partagé rempli par main.js ({ sim, render, ... }).
- * @param {{ root?: { getElementById(id: string): object | null } }} [options]
- * @returns {Promise<object>} API publique du pôle ui (app.ui) :
- *   - mountPoints : les id des points de montage ;
- *   - modules : l'API renvoyée par chaque module monté, rangée par nom ;
- *   - select(id) → boolean : sélectionne un équipement (utilisé aussi par le pôle xr après
- *     son lancer de rayon en VR) ; false si l'id est inconnu ;
- *   - clear() → boolean : retire la sélection ;
- *   - getSelection() → id de l'équipement sélectionné, ou null ;
- *   - onChange(listener) → désabonnement ; listener(id, previous) à chaque changement ;
- *   - packets : paquet sélectionné (packets.mjs) : select(eventId), clear(), get(), onChange(listener).
+ * @param {Object} app  { sim, render, catalog, loadScenario(file) } fourni par main.mjs
  */
-export async function init(app = {}, { root = globalThis.document } = {}) {
-  const shared = app ?? {};
-  const modules = {};
+export function initUI(app) {
+  createLangToggle(document.getElementById('lang-slot'));
+  app.tabs = initTabs(app);
 
-  // La sélection existe même sans document : le pôle xr peut s'en servir en VR.
-  const selection = createSelection({
-    highlight: renderHighlighter(shared),
-    isKnown: (id) => deviceExists(shared, id),
-  });
-  // Paquet sélectionné (journal ou clic dans la scène), détaillé par l'inspecteur (phase 4d).
-  const packets = createPacketSelection(shared);
-  const api = {
-    tabs: null,
-    mode: null,
-    mountPoints: MOUNT_POINTS,
-    modules,
-    packets,
-    select: selection.select,
-    clear: selection.clear,
-    getSelection: selection.getSelection,
-    onChange: selection.onChange,
-  };
+  initSelection(app);
+  initControls(app);
+  initInfoPanel(app);
+  initExplanations(app);
+  initInspector(app);
+  initJournal(app);
+  app.packetLegend = initPacketLegend(app);
+  initScenarioPicker(app);
+  initInstall(app);
+  app.techPanel = initTechPanel(app); // pastille « WebGPU » : technologies mesurées sur l'appareil
+  app.diagnostic = initDiagnosticPanel(app);
+  app.terminals = createTerminals(app);
+  app.editor = initEditorPanel(app);
+  app.missions = initMissions(app);
+  app.labHud = initLabHud(app);
 
-  try {
-    attachSelection(shared, selection, { root, sceneId: MOUNT_POINTS.scene });
-  } catch (error) {
-    console.error('Sélection non branchée :', error);
-  }
-
-  if (typeof root?.getElementById !== 'function') {
-    console.warn('Interface non montée : aucun document disponible.');
-    return api;
-  }
-
-  root.getElementById(MOUNT_POINTS.scene)?.addEventListener?.(PACKET_SELECTED_EVENT, (event) => {
-    packets.select(event?.detail?.eventId);
-  });
-  // Onglets « Explications | Recommandations » (phase 6) et pastille du nombre de problèmes.
-  api.tabs = attachTabs(root);
-  const badge = root.getElementById('recommendations-badge');
-  // Mode « Explorer | Construire » (phase 7) : l'éditeur est monté plus bas, on le lit au besoin.
-  const mode = createModeService({ getEditor: () => modules.editor ?? null, render: shared.render, tabs: api.tabs, body: root.body ?? null });
-  api.mode = mode;
-
-  for (const { name, id, mount } of MODULES) {
-    const container = root.getElementById(id);
-    if (!container) {
-      console.warn(`Point de montage #${id} absent : module "${name}" non monté.`);
-      continue;
-    }
-    try {
-      // Troisième paramètre : services partagés entre modules (sélections d'équipement et de paquet).
-      modules[name] = mount(container, shared, { selection, packets, badge, mode }) ?? {};
-    } catch (error) {
-      // Un module en panne ne doit pas empêcher les autres de s'afficher.
-      console.error(`Module ui "${name}" non monté :`, error);
-    }
-  }
-
-  return api;
+  applyI18n(document);
 }

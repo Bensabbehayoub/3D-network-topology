@@ -1,78 +1,87 @@
-// Tests de DHCP (src/sim/protocols/dhcp.mjs, configuration à l'exécution de la pile).
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { Topics } from '../src/sim/events.mjs';
+import dhcp from '../src/sim/protocols/dhcp.mjs';
+import { loadSim, play, sends, noteKeys, missingFor } from './helpers.mjs';
 
-import { validateScenario } from '../simulation.mjs';
-import dhcp, { chooseAddress, prefixOfMask } from '../src/sim/protocols/dhcp.mjs';
-import { play, readScenario, variant } from './netRun.mjs';
+// Ces tests jouent le scénario « dhcp » : ils attendent que toutes ses pièces soient dans le dépôt.
+const skip = missingFor('dhcp');
 
-const dhcpSends = (run) => run.events.filter((e) => e.type === 'send' && e.packet.protocol === 'dhcp' && e.source !== 'sw1');
+const only = (index) => (scenario) => ({ ...scenario, steps: [scenario.steps[index]] });
+/** Messages DHCP tels qu'émis par leur auteur (on ignore les recopies du switch). */
+const messages = (events) => events
+  .filter((e) => e.topic === Topics.PACKET_SEND && e.packet.dhcp && e.from !== 'sw1')
+  .map((e) => e.packet);
 
-test('scenarios/dhcp.json : DORA pour deux clients, adresses distinctes, ping de vérification', async () => {
-  const scenario = await readScenario('dhcp');
-  assert.deepEqual(validateScenario(scenario).errors, []);
-  const run = await play(scenario);
-  assert.deepEqual(run.steps, scenario.steps.map((step) => step.id));
-  assert.deepEqual(dhcpSends(run).map((e) => `${e.source} ${e.packet.type}`), [
-    'pc1 discover', 'srv1 offer', 'pc1 request', 'srv1 ack',
-    'pc2 discover', 'srv1 offer', 'pc2 request', 'srv1 ack',
-  ]);
-  const [discover, offer, request, ack] = dhcpSends(run).map((e) => e.packet);
-  assert.deepEqual(discover.ip, { src: '0.0.0.0', dst: '255.255.255.255', ttl: 64 });
-  assert.equal(discover.eth.dst, 'ff:ff:ff:ff:ff:ff');
-  assert.deepEqual(discover.transport, { protocol: 'udp', src: 68, dst: 67 });
-  assert.equal(offer.data.yiaddr, '192.168.1.100');
-  assert.deepEqual(offer.data.options, { messageType: 'OFFER', serverId: '192.168.1.2', subnetMask: '255.255.255.0', router: '192.168.1.1', dns: null, leaseTime: 86400 });
-  assert.equal(request.data.options.requestedIp, '192.168.1.100');
-  assert.equal(ack.data.xid, discover.data.xid);
-  assert.equal(dhcpSends(run)[5].packet.data.yiaddr, '192.168.1.101', 'PC 2 reçoit l\'adresse suivante');
-  // Vérification : chaque client pingue la passerelle avec sa nouvelle adresse.
-  const pings = run.events.filter((e) => e.type === 'send' && e.packet.type === 'echo-request' && e.source !== 'sw1');
-  assert.deepEqual(pings.map((e) => e.packet.ip.src), ['192.168.1.100', '192.168.1.101']);
-  assert.equal(run.drops.length, 0);
-  // Le routeur reçoit les diffusions DHCP mais ne les fait jamais suivre.
-  assert.ok(!run.events.some((e) => e.type === 'send' && e.source === 'r1' && e.packet.protocol === 'dhcp'));
+test('DHCP : les quatre messages Discover, Offer, Request, Ack', { skip }, async () => {
+  const { events } = await play('dhcp', only(0));
+  const all = messages(events);
+  assert.deepEqual(all.map((p) => p.label), ['DHCP Discover', 'DHCP Offer', 'DHCP Request', 'DHCP Ack']);
+  const [discover, offer, request, ack] = all;
+
+  assert.equal(discover.ip.src, '0.0.0.0', 'le client n\'a pas encore d\'adresse');
+  assert.equal(discover.ip.dst, '255.255.255.255');
+  assert.equal(discover.eth.dst, 'FF:FF:FF:FF:FF:FF');
+  assert.deepEqual([discover.udp.srcPort, discover.udp.dstPort], [68, 67]);
+  assert.deepEqual([offer.udp.srcPort, offer.udp.dstPort], [67, 68]);
+
+  assert.equal(offer.dhcp.yourIp, '192.168.1.100', 'première adresse de la réserve');
+  assert.equal(offer.dhcp.mask, '255.255.255.0');
+  assert.equal(request.dhcp.requestedIp, '192.168.1.100');
+  assert.equal(request.dhcp.serverId, '192.168.1.2');
+  assert.equal(ack.dhcp.lease, 3600);
+  assert.equal(new Set(all.map((p) => p.dhcp.xid)).size, 1, 'même identifiant de transaction partout');
 });
 
-test('sans DHCP, PC 1 n\'a pas d\'adresse : il ne peut pas pinguer', async () => {
-  const scenario = variant(await readScenario('ping'), (s) => {
-    const pc1 = s.devices.find((d) => d.id === 'pc1');
-    delete pc1.interfaces[0].ip;
-    s.params.count = 1;
-  });
-  const run = await play(scenario);
-  assert.equal(run.drops.length, 1);
-  assert.match(run.drops[0].reason, /aucune route/);
+test('DHCP : le client applique la configuration reçue', { skip }, async () => {
+  const { sim, events } = await play('dhcp', only(0));
+  const pc1 = sim.device('pc1');
+  assert.equal(pc1.primary().ip, '192.168.1.100');
+  assert.equal(pc1.primary().prefix, 24);
+  assert.equal(pc1.gateway, '192.168.1.1');
+  assert.equal(pc1.dnsServer, '192.168.1.2');
+  assert.equal(pc1.dhcpClient.state, 'BOUND');
+  assert.ok(events.some((e) => e.topic === Topics.DEVICE_UPDATE && e.device === 'pc1' && e.what === 'ip'));
+  assert.deepEqual(dhcp.table(sim.device('dhcp1')).rows, [['02:00:00:00:01:AA', '192.168.1.100']]);
+  const keys = noteKeys(events);
+  assert.ok(keys.includes('dhcp.bound'));
+  assert.ok(keys.includes('dhcp.notMine'), 'PC2 voit passer les diffusions et les ignore');
+  assert.equal(sim.device('pc2').primary().ip, '192.168.1.11', 'un poste configuré à la main n\'est pas modifié');
 });
 
-test('plage épuisée : le client suivant ne reçoit pas d\'offre', async () => {
-  const scenario = variant(await readScenario('dhcp'), (s) => {
-    s.devices.find((d) => d.id === 'srv1').dhcp.end = '192.168.1.100';
-    s.params.verify = false;
-    s.steps.push({ id: 'dhcp-pool-empty', title: 'Plus d\'adresse', text: 'La plage est épuisée.' });
-  });
-  const run = await play(scenario);
-  assert.deepEqual(run.drops.map((d) => d.reason), ['plage d\'adresses DHCP épuisée']);
-  assert.ok(run.steps.includes('dhcp-pool-empty'));
-  assert.equal(dhcpSends(run).filter((e) => e.packet.type === 'ack').length, 1);
+test('DHCP : une fois configuré, le poste communique normalement', { skip }, async () => {
+  const { sim, events } = await play('dhcp');
+  assert.ok(sends(events, sim).includes('SW1>PC1 ICMP Echo Reply'));
+  const request = events.find((e) => e.topic === Topics.PACKET_SEND && e.packet.label === 'ICMP Echo Request').packet;
+  assert.equal(request.ip.src, '192.168.1.100');
 });
 
-test('choix d\'adresse : bail existant, offre en cours, adresses fixes évitées', () => {
-  const config = { start: '192.168.1.100', end: '192.168.1.102' };
-  const empty = { leases: new Map(), offers: new Map() };
-  assert.equal(chooseAddress(config, empty, new Set(['192.168.1.100']), 'a'), '192.168.1.101');
-  assert.equal(chooseAddress(config, { leases: new Map([['a', '192.168.1.102']]), offers: new Map() }, new Set(), 'a'), '192.168.1.102');
-  assert.equal(chooseAddress(config, { leases: new Map([['b', '192.168.1.100']]), offers: new Map([['c', '192.168.1.101']]) }, new Set(['192.168.1.102']), 'a'), null);
-  assert.equal(prefixOfMask('255.255.255.0'), 24);
-  assert.equal(prefixOfMask('255.255.255.252'), 30);
-  assert.equal(prefixOfMask('0.0.0.0'), 0);
+test('DHCP : deux clients reçoivent deux adresses différentes ; réserve épuisée', { skip }, async () => {
+  const twoClients = (scenario) => {
+    const copy = structuredClone(scenario);
+    delete copy.devices[1].interfaces[0].ip;
+    delete copy.devices[1].interfaces[0].prefix;
+    copy.steps = [{ action: 'dhcp', from: 'pc1' }, { action: 'dhcp', from: 'pc2' }];
+    return copy;
+  };
+  const { sim } = await play('dhcp', twoClients);
+  assert.equal(sim.device('pc1').primary().ip, '192.168.1.100');
+  assert.equal(sim.device('pc2').primary().ip, '192.168.1.101');
+
+  const tinyPool = (scenario) => {
+    const copy = twoClients(scenario);
+    copy.devices[3].services.dhcp.end = '192.168.1.100';
+    return copy;
+  };
+  const second = await play('dhcp', tinyPool);
+  assert.equal(second.sim.device('pc2').primary().ip, null);
+  assert.ok(noteKeys(second.events).includes('dhcp.poolEmpty'));
 });
 
-test('describe : message, transaction, adresses proposées et options', () => {
-  const fields = dhcp.describe({ id: 'p2', protocol: 'dhcp', type: 'offer', eth: null, ip: { src: '192.168.1.2', dst: '255.255.255.255', ttl: 64 },
-    transport: { protocol: 'udp', src: 67, dst: 68 },
-    data: { xid: 0x3c00, chaddr: '02:00:00:00:01:11', yiaddr: '192.168.1.100', options: { messageType: 'OFFER', serverId: '192.168.1.2', subnetMask: '255.255.255.0', router: '192.168.1.1', leaseTime: 86400 } } });
-  assert.equal(fields.find((f) => f.field === 'Message').value, 'OFFER');
-  assert.equal(fields.find((f) => f.field === 'Adresse proposée').value, '192.168.1.100');
-  assert.equal(fields.find((f) => f.field === 'Durée du bail').value, '86400 s');
+test('DHCP : lignes de l\'inspecteur', { skip }, async () => {
+  const { events } = await play('dhcp', only(0));
+  const [discover, offer] = messages(events);
+  assert.equal(dhcp.describe(discover).length, 3);
+  assert.ok(dhcp.describe(offer).some((row) => row.value === '192.168.1.100'));
+  assert.deepEqual(dhcp.describe({}), []);
 });
