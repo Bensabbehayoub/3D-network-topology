@@ -153,5 +153,5 @@ validé, que la simulation recharge (ou l'éditeur, s'il est ouvert, pour garder
 scène, dont les réponses sont mises en forme par `formatRun`. Les missions évaluent le scénario, l'historique des
 consoles et les pings réussis : elles ne dépendent pas de la façon dont Steve a obtenu le résultat.
 
-Pour aller plus loin : [simulation.md](simulation.md) · [rendu-3d.md](rendu-3d.md) · [lancement-deploiement.md](lancement-deploiement.md) ·
+Pour aller plus loin : [simulation.md](simulation.md) · [rendu-3d.md](rendu-3d.md) · [salle-equipements.md](salle-equipements.md) · [lancement-deploiement.md](lancement-deploiement.md) ·
 [conception/classes.md](conception/classes.md) · [protocoles/](protocoles/).

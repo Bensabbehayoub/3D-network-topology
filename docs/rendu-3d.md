@@ -25,7 +25,8 @@ réseau : il affiche ce que la simulation publie sur le bus. Son interface publi
 | `labLayout.mjs` | plan de la salle : catalogue du mobilier, emplacements U des baies et places des bureaux et tables, collisions au sol, position de chaque équipement installé, plan automatique des scénarios : données pures, testées |
 | `labHands.mjs` | les mains de Steve (vue à la première personne) : mains humaines (paume, doigts de trois phalanges, pouce, ongles, poignet, manche de blouse) ; marche, gestes ; équipement saisi par ses côtés, qui glisse de l'étagère aux mains puis des mains à sa place (`dropTo`) ; meuble poussé ; câble en main continu : rouleau de quatre spires → fiche, et prise → rouleau une fois le premier bout branché |
 | `labFurniture.mjs` | mobilier et décor de la salle : baies à emplacements U (`rackCabinet` : une plaque d'obturation sur chaque U libre ; obturateurs, passe-câbles, panneau de brassage, ventilation, aux couleurs distinctes des équipements), postes de travail, rouleaux de câbles de l'étagère « Équipements », faux plancher, murs, fenêtre, tableau, chemins de câbles… |
-| `mergeStatic.mjs` | fusion des pièces fixes en un maillage par matériau (équipements, salle) : moins d'appels de dessin |
+| `mergeStatic.mjs` | fusion des pièces fixes en un maillage par matériau (équipements, salle) : moins d'appels de dessin ; `mergeInstances` réunit de même les `InstancedMesh` (ports, voyants) |
+| `equipment/` | **salle des équipements** : baies 19 pouces, catalogue d'équipements fictifs, plan de la salle (données pures testées) et sa construction 3D, chargée à la première visite : voir [salle-equipements.md](salle-equipements.md) |
 | `labels.mjs` | étiquettes : texte dessiné dans un canevas 2D, affiché sur un sprite |
 | `packetStyles.mjs` | couleur par protocole, forme par type de diffusion (données pures, testées) |
 | `packetAnimator.mjs` | déplacement des paquets sur les câbles (Ayoub) |

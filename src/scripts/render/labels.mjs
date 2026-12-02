@@ -45,6 +45,22 @@ function fit(sprite) {
   sprite.scale.set(height * (canvas.width / canvas.height), height, 1);
 }
 
+// Par défaut une étiquette se dessine par-dessus tout (lisible en vue d'ensemble). Dans le laboratoire, elle doit au contraire
+// être cachée par les murs : sinon on lit les étiquettes de l'autre salle à travers la cloison.
+let depthTested = false;
+const registry = new Set(); // WeakRef des matériaux d'étiquettes
+
+/** Active ou désactive le test de profondeur de toutes les étiquettes (existantes et futures). */
+export function setLabelsDepthTest(on) {
+  depthTested = !!on;
+  for (const ref of registry) {
+    const material = ref.deref();
+    if (!material) { registry.delete(ref); continue; }
+    material.depthTest = depthTested;
+    material.needsUpdate = true;
+  }
+}
+
 /**
  * Crée une étiquette. `lines` : première ligne en gras (le nom), les suivantes en plus petit.
  * @param {Object} [options] size (facteur de taille), color, background, accent (couleur du liseré)
@@ -56,7 +72,8 @@ export function createLabel(lines, options = {}) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   // toneMapped: false — une étiquette est un élément d'interface : ses couleurs restent exactes.
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, toneMapped: false }));
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: depthTested, toneMapped: false }));
+  registry.add(new WeakRef(sprite.material));
   sprite.renderOrder = 10;
   sprite.raycast = () => {}; // une étiquette ne se sélectionne pas : le clic la traverse
   sprite.userData = { canvas, style, size: style.size, lines: lines.join('\n') };

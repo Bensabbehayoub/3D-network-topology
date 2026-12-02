@@ -35,6 +35,8 @@ import { FURNITURE, RACK_UNIT, DESK_TOP, layoutOf, mountPose, contentsOf, unitsO
 import { createHands } from './labHands.mjs';
 import { cablePlug, isFibre } from './links.mjs';
 import { mergeStatic } from './mergeStatic.mjs';
+import { setLabelsDepthTest } from './labels.mjs';
+import { wallGeometry, stripSegments, DOOR_OPENING } from './wallOpening.mjs';
 
 /** Échelle de la topologie dans la salle : un PC de la scène (1 unité) fait 50 cm. */
 export const LAB_SCALE = 0.5;
@@ -117,10 +119,16 @@ export function createLab(render, sim) {
   let mode = 'walk'; // 'walk' (première personne) | 'overview' (survol)
   let bounds = { minX: -5, maxX: 5, minZ: -5, maxZ: 5 };
   let obstacles = []; // { minX, maxX, minZ, maxZ } et { x, z, r }
+  // Salle des équipements (render/equipment/annex.mjs) : une seconde salle, chargée en arrière-plan, posée derrière le mur du
+  // fond du labo et reliée par une porte (voir « salle des équipements » plus bas). Tout est dans le repère du labo.
+  let annex = null;
+  let inAnnex = false;
+  let annexDoor = { x: 0, z: 0 };
+  let annexArea = null; // { bounds, obstacles } de la salle des équipements dans le repère du labo
   let saved = null;
   let poster = null;
   let posterLines = { title: '', body: '' };
-  const listeners = { target: new Set(), mode: new Set(), tap: new Set() };
+  const listeners = { target: new Set(), mode: new Set(), tap: new Set(), room: new Set(), notice: new Set(), carry: new Set() };
   const position = new THREE.Vector3();
   const look = { yaw: 0, pitch: 0 };
   const keys = new Set();
@@ -174,29 +182,39 @@ export function createLab(render, sim) {
       { w: depth, x: bounds.maxX, z: cz, ry: -Math.PI / 2 },
     ];
     const plinthMat = mat('mat:plinth', () => standard(0x3a4048, { roughness: 0.6 }));
+    // Porte de la salle des équipements : dans le mur du fond du côté -z, à gauche du tableau blanc. Le mur est percé
+    // à cet endroit : ouvrir le vantail laisse voir l'autre salle (equipment/annex.mjs, posée derrière ce mur).
+    annexDoor = { x: Math.max(bounds.minX + DOOR_OPENING.width / 2 + 0.3, cx - 3.4 - DOOR_OPENING.width / 2 + 0.5), z: bounds.minZ };
+    const doorOpening = { center: annexDoor.x - cx, ...DOOR_OPENING };
     walls.forEach((wall, index) => {
+      const opening = index === 0 ? doorOpening : null;
       const paint = wallTexture().clone();
       paint.needsUpdate = true;
-      paint.repeat.set(wall.w / 2, ROOM_HEIGHT / 2);
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(wall.w, ROOM_HEIGHT), new THREE.MeshStandardMaterial({ map: paint, roughness: 0.92 }));
+      if (opening) paint.repeat.set(0.5, 0.5); else paint.repeat.set(wall.w / 2, ROOM_HEIGHT / 2);
+      const mesh = new THREE.Mesh(opening ? wallGeometry(wall.w, ROOM_HEIGHT, opening) : new THREE.PlaneGeometry(wall.w, ROOM_HEIGHT), new THREE.MeshStandardMaterial({ map: paint, roughness: 0.92 }));
       mesh.position.set(wall.x, ROOM_HEIGHT / 2, wall.z);
       mesh.rotation.y = wall.ry;
       mesh.receiveShadow = true;
       room.add(mesh);
-      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(wall.w, 0.12), stripeMat);
-      stripe.position.set(wall.x, 1.1, wall.z);
-      stripe.rotation.y = wall.ry;
-      stripe.translateZ(0.005);
-      room.add(stripe);
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(wall.w, 0.08, 0.015), plinthMat);
-      plinth.position.set(wall.x, 0.04, wall.z);
-      plinth.rotation.y = wall.ry;
-      plinth.translateZ(0.008);
-      room.add(plinth);
+      for (const part of stripSegments(wall.w, opening)) {
+        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(part.w, 0.12), stripeMat);
+        stripe.position.set(wall.x, 1.1, wall.z);
+        stripe.rotation.y = wall.ry;
+        stripe.translateZ(0.005);
+        stripe.translateX(part.x);
+        room.add(stripe);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(part.w, 0.08, 0.015), plinthMat);
+        plinth.position.set(wall.x, 0.04, wall.z);
+        plinth.rotation.y = wall.ry;
+        plinth.translateZ(0.008);
+        plinth.translateX(part.x);
+        room.add(plinth);
+      }
       // Prises réseau murales tous les 2,4 m (pas sur le mur de l'étagère, index 3).
       if (index === 3) return;
       for (let t = -wall.w / 2 + 1.2; t < wall.w / 2 - 0.6; t += 2.4) {
         if (index === 1 && Math.abs(t) < 1.2) continue; // pas derrière la porte
+        if (index === 0 && Math.abs(wall.x + t - annexDoor.x) < DOOR_OPENING.width / 2 + 0.2) continue; // ni derrière la porte de la salle des équipements
         const outlet = wallOutlet();
         outlet.position.set(wall.x, 0.32, wall.z);
         outlet.rotation.y = wall.ry;
@@ -227,6 +245,14 @@ export function createLab(render, sim) {
     fire.position.set(cx + 1.3, 0, bounds.maxZ - 0.01);
     fire.rotation.y = Math.PI;
     room.add(fire);
+    const annexSign = textPanel(1.5, 0.28, (g, w, h) => {
+      g.fillStyle = '#064e3b'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#ecfdf5'; g.font = `bold ${Math.round(h * 0.42)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('SALLE DES ÉQUIPEMENTS', w / 2, h / 2);
+    });
+    annexSign.position.set(annexDoor.x, DOOR_OPENING.height + 0.25, bounds.minZ + 0.02);
+    room.add(annexSign);
+
     // Fenêtre sur le mur de gauche (côté -x) : un peu de ciel et de lumière du jour.
     const pane = windowUnit(Math.min(2.6, depth * 0.35), 1.25);
     pane.position.set(bounds.minX + 0.01, 1.88, cz); // au-dessus du bandeau bleu
@@ -310,6 +336,7 @@ export function createLab(render, sim) {
     buildFurnitureShelf();
     // Des milliers de pièces fixes deviennent une centaine de maillages (un par matériau).
     mergedMeshes = mergeStatic(room);
+    placeAnnex(); // la salle des équipements suit la porte (le labo peut avoir changé de taille)
   }
 
   /**
@@ -513,10 +540,32 @@ export function createLab(render, sim) {
   }
 
   // --------------------------------------------------------------- caméra et déplacement
+  /**
+   * Où Steve peut marcher : le labo, la salle des équipements (une fois chargée) et le seuil de la porte entre les deux.
+   * On ramène le point au rectangle le plus proche (un point déjà dedans ne bouge pas).
+   */
+  function walkAreas() {
+    const inset = (r) => ({ minX: r.minX + BODY_RADIUS, maxX: r.maxX - BODY_RADIUS, minZ: r.minZ + BODY_RADIUS, maxZ: r.maxZ - BODY_RADIUS });
+    const areas = [inset(bounds)];
+    if (annexArea) {
+      areas.push(inset(annexArea.bounds));
+      const half = DOOR_OPENING.width / 2 - BODY_RADIUS; // largeur du passage
+      areas.push({ minX: annexDoor.x - half, maxX: annexDoor.x + half, minZ: bounds.minZ - 0.5, maxZ: bounds.minZ + 0.5 });
+    }
+    return areas;
+  }
+
   function collide(next) {
-    next.x = Math.min(bounds.maxX - BODY_RADIUS, Math.max(bounds.minX + BODY_RADIUS, next.x));
-    next.z = Math.min(bounds.maxZ - BODY_RADIUS, Math.max(bounds.minZ + BODY_RADIUS, next.z));
-    for (const o of obstacles) {
+    let best = null;
+    for (const area of walkAreas()) {
+      const x = Math.min(area.maxX, Math.max(area.minX, next.x));
+      const z = Math.min(area.maxZ, Math.max(area.minZ, next.z));
+      const distance = Math.hypot(x - next.x, z - next.z);
+      if (!best || distance < best.distance) best = { x, z, distance };
+    }
+    next.x = best.x;
+    next.z = best.z;
+    for (const o of annexArea ? [...obstacles, ...annexArea.obstacles] : obstacles) {
       if (o.r) {
         const dx = next.x - o.x; const dz = next.z - o.z; const d = Math.hypot(dx, dz); const min = o.r + BODY_RADIUS;
         if (d < min && d > 1e-6) { next.x = o.x + (dx / d) * min; next.z = o.z + (dz / d) * min; }
@@ -541,6 +590,7 @@ export function createLab(render, sim) {
   function step(dt) {
     hands.setEnabled(active && mode === 'walk' && !render.isPresenting() && !vr.on);
     hands.update(dt, { moving: keys.size > 0 || move.x !== 0 || move.y !== 0 });
+    if (active) updateRooms(dt);
     if (!active || mode !== 'walk' || render.isPresenting()) return;
     const seconds = dt / 1000;
     let forward = move.y; let strafe = move.x;
@@ -687,8 +737,10 @@ export function createLab(render, sim) {
   function aimAt(origin, direction) {
     raycaster.set(origin, direction);
     raycaster.far = PACKET_REACH;
-    const hits = raycaster.intersectObjects(vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits], true);
+    const roots = inAnnex ? (vr.on ? [annex.group] : [annex.pickables]) : (vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits]);
+    const hits = raycaster.intersectObjects(roots, true);
     raycaster.far = REACH;
+    if (inAnnex) return annex.aim(hits, { reach: REACH, toLocal: (point) => annex.group.worldToLocal(point.clone()).toArray(), toRoom: (point) => room.worldToLocal(point.clone()) });
     // Le volume d'un meuble enveloppe ce qu'il porte : un équipement installé sur CE meuble, que le
     // rayon touche derrière la face du volume, passe avant lui (on vise l'équipement, ses prises).
     const firstFurniture = hits.find((hit) => hit.object.userData && hit.object.userData.kind === 'furniture');
@@ -711,6 +763,7 @@ export function createLab(render, sim) {
         if (data && data.kind === 'furnitureCatalog') return { kind: 'furnitureCatalog', furniture: data.furniture, distance: hit.distance };
         if (data && data.kind === 'catalog') return { kind: 'catalog', type: data.type, model: data.model, distance: hit.distance, object };
         if (data && data.kind === 'cable') return { kind: 'cable', cable: data.cable, distance: hit.distance };
+        if (data && data.kind === 'annexDoor') return { kind: 'annexDoor', distance: hit.distance };
         if (data && data.kind === 'floor' && vr.on) return { kind: 'floor', point: room.worldToLocal(hit.point.clone()), distance: hit.distance };
       }
     }
@@ -727,6 +780,107 @@ export function createLab(render, sim) {
       target = hit;
       for (const fn of listeners.target) fn(target);
     }
+  }
+
+  // --------------------------------------------------------------- salle des équipements
+  // Les deux salles se touchent par leur porte et partagent un seul repère : la salle des équipements est posée derrière
+  // le mur du fond du labo (annex.setPose). Steve passe d'une salle à l'autre en marchant par le seuil ; le vantail
+  // s'ouvre à son approche et laisse voir l'autre salle. Loin de la porte, la salle où il n'est pas n'est pas dessinée.
+  let annexLoading = null;
+
+  /** Charge la salle des équipements (une fois) : à la première approche, ou en arrière-plan peu après l'entrée dans le labo. */
+  async function ensureAnnex() {
+    if (annex) return annex;
+    annexLoading = annexLoading || import('./equipment/annex.mjs');
+    const { createAnnex } = await annexLoading;
+    if (!annex) {
+      annex = createAnnex({ scene, hands, shadowRoots: render.shadowRoots, notify: (code, detail) => { for (const fn of listeners.notice) fn(code, detail); } });
+      annex.group.visible = false;
+      if (vr.on) vrRoot.add(annex.group);
+      placeAnnex();
+    }
+    return annex;
+  }
+
+  /** Pose la salle des équipements derrière la porte du labo et relève ses limites dans le repère commun. */
+  function placeAnnex() {
+    if (!annex) return;
+    annex.setPose(annexDoor);
+    annexArea = annex.worldRects();
+  }
+
+  /** À chaque image : ouvre ou ferme le vantail, détecte la salle où se trouve Steve, n'affiche que ce qu'il peut voir. */
+  function updateRooms(dt) {
+    const head = vr.on ? headInRoom() : position;
+    const inside = !!annex && head.z < bounds.minZ;
+    if (inside !== inAnnex) switchRoom(inside);
+    // Passage libre : les deux salles restent visibles l'une depuis l'autre.
+    room.visible = true;
+    world.visible = true; // la maquette de la topologie est dans le labo
+    if (annex) annex.group.visible = true;
+  }
+
+  /** Steve vient de franchir la porte. */
+  function switchRoom(inside) {
+    inAnnex = inside;
+    target = null;
+    for (const fn of listeners.target) fn(null);
+    if (!inside && annex) {
+      const carried = annex.takeForLab(); // un modèle ou un câble de la simulation redevient celui du labo
+      if (carried) for (const fn of listeners.carry) fn(carried);
+    }
+    for (const fn of listeners.room) fn(inside);
+  }
+
+  /** Place Steve à (x, z) regardant `yaw` (m, repère du labo), en marche comme en VR. */
+  function standAt(x, z, yaw, pitch = -0.05) {
+    position.copy(collide(new THREE.Vector3(x, EYE_HEIGHT, z)));
+    look.yaw = yaw;
+    look.pitch = pitch;
+    if (vr.on) { vr.x = position.x; vr.z = position.z; vr.yaw = yaw; applyVR(); } else applyCamera();
+    for (const fn of listeners.target) fn(null);
+  }
+
+  /** Passe la porte en un geste (touche G, bouton, clic sur la porte) : Steve apparaît de l'autre côté. */
+  async function enterEquipmentRoom() {
+    if (!active || inAnnex) return;
+    await ensureAnnex();
+    if (active && !inAnnex) standAt(annexDoor.x, annexDoor.z - 1.2, 0);
+  }
+
+  /** Revient dans le labo, devant la porte de l'annexe. */
+  function leaveEquipmentRoom() {
+    if (!inAnnex) return;
+    standAt(annexDoor.x, annexDoor.z + 1, Math.PI, -0.1);
+  }
+
+  /** Un geste dans la salle des équipements : prendre, poser, remettre. Retourne true si le clic est consommé. */
+  function annexGesture(hit) {
+    if (!annex) return false;
+    if (annex.held && annex.held.reel) { annex.putBack(); refreshTarget(); return true; } // la bobine retourne sur son rack
+    if (annex.held) {
+      if (hit && (hit.kind === 'rackBay' || hit.kind === 'annexFloor')) { annex.place(hit.spot); refreshTarget(); }
+      return true; // mains pleines : un clic ailleurs ne fait rien
+    }
+    if (hit && (hit.kind === 'equipment' || hit.kind === 'reel')) { annex.take(hit); refreshTarget(); return true; }
+    return false;
+  }
+
+  /** Prend l'équipement visé (s'il n'est pas déjà en main) et l'emporte dans le labo. */
+  function carryToLab(hit) {
+    if (!inAnnex || !annex) return false;
+    if (!annex.held && !(hit && (hit.kind === 'equipment' || hit.kind === 'reel') && annex.take(hit))) return false;
+    leaveEquipmentRoom();
+    return true;
+  }
+
+  function toggleEquipmentRoom() { return inAnnex ? leaveEquipmentRoom() : enterEquipmentRoom(); }
+
+  /** Un clic au viseur : la porte de l'annexe ; le reste revient à l'interface. */
+  function tap(hit) {
+    if (inAnnex && annexGesture(hit)) return;
+    if (hit && hit.kind === 'annexDoor') { toggleEquipmentRoom(); return; }
+    for (const fn of listeners.tap) fn(hit);
   }
 
   // --------------------------------------------------------------- entrer, sortir, survoler
@@ -748,6 +902,7 @@ export function createLab(render, sim) {
       render.manualCamera = false;
       controls.enabled = true;
       const box = new THREE.Box3(new THREE.Vector3(bounds.minX, 0, bounds.minZ), new THREE.Vector3(bounds.maxX, 2, bounds.maxZ));
+      if (annexArea) box.union(new THREE.Box3(new THREE.Vector3(annexArea.bounds.minX, 0, annexArea.bounds.minZ), new THREE.Vector3(annexArea.bounds.maxX, 2, annexArea.bounds.maxZ)));
       render.frameBox(box);
     }
     target = null;
@@ -760,6 +915,7 @@ export function createLab(render, sim) {
   function enter() {
     if (active) return;
     active = true;
+    setLabelsDepthTest(true); // les murs cachent les étiquettes de l'autre salle
     saved = { position: camera.position.clone(), quaternion: camera.quaternion.clone(), target: controls.target.clone(), keepCamera: render.keepCamera };
     render.keepCamera = true; // un rechargement ne recadre pas la caméra du labo
     // Tailles réelles dans la salle (le mode classique grossit les objets) : avant de la construire.
@@ -771,6 +927,7 @@ export function createLab(render, sim) {
     build(sim.scenario);
     room.visible = true;
     placeWorld();
+    setTimeout(() => { if (active) ensureAnnex(); }, 1200); // la salle des équipements se charge en arrière-plan
     // Steve entre par la porte et regarde la salle.
     position.set((bounds.minX + bounds.maxX) / 2, EYE_HEIGHT, bounds.maxZ - 0.9);
     look.yaw = 0;
@@ -793,6 +950,7 @@ export function createLab(render, sim) {
     vr.on = true;
     scene.add(vrRoot);
     vrRoot.add(room, world);
+    if (annex) vrRoot.add(annex.group);
     vr.x = position.x;
     vr.z = position.z;
     vr.yaw = look.yaw;
@@ -804,6 +962,7 @@ export function createLab(render, sim) {
     if (!vr.on) return;
     vr.on = false;
     scene.add(room, world);
+    if (annex) scene.add(annex.group);
     scene.remove(vrRoot);
     vrRoot.position.set(0, 0, 0);
     vrRoot.rotation.set(0, 0, 0);
@@ -821,8 +980,12 @@ export function createLab(render, sim) {
 
   function exit() {
     if (!active) return;
-    if (vr.on) { vr.on = false; scene.add(room, world); scene.remove(vrRoot); vrRoot.position.set(0, 0, 0); vrRoot.rotation.set(0, 0, 0); }
+    if (vr.on) { vr.on = false; scene.add(room, world); if (annex) scene.add(annex.group); scene.remove(vrRoot); vrRoot.position.set(0, 0, 0); vrRoot.rotation.set(0, 0, 0); }
+    if (annex) { annex.putBack(); annex.group.visible = false; } // ce qu'on tenait retourne à sa place
+    world.visible = true;
+    if (inAnnex) { inAnnex = false; for (const fn of listeners.room) fn(false); }
     active = false;
+    setLabelsDepthTest(false);
     if (document.pointerLockElement) document.exitPointerLock();
     room.visible = false;
     if (render.setAmbience) render.setAmbience('studio');
@@ -862,6 +1025,13 @@ export function createLab(render, sim) {
     if (mode === 'walk' && /^(Arrow|Space)/.test(event.code)) event.preventDefault();
   });
   window.addEventListener('keyup', (event) => keys.delete(event.code));
+  // F dans la salle des équipements : prendre ce que l'on vise, ou poser ce que l'on tient (ailleurs, le remettre en place).
+  window.addEventListener('keydown', (event) => {
+    if (!active || !inAnnex || !annex || event.code !== 'KeyF' || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!annex.held) { annexGesture(target); return; }
+    if (target && (target.kind === 'rackBay' || target.kind === 'annexFloor')) annexGesture(target);
+    else { annex.putBack(); refreshTarget(); }
+  });
   window.addEventListener('blur', () => keys.clear());
 
   // Souris : verrouillée, elle tourne la tête ; sur écran tactile, on glisse pour regarder.
@@ -874,7 +1044,7 @@ export function createLab(render, sim) {
       if (document.pointerLockElement === canvas) {
         // Clic au viseur : ce qui est au centre de l'écran.
         updateTarget();
-        for (const fn of listeners.tap) fn(target);
+        tap(target);
       } else if (canvas.requestPointerLock) {
         try { const request = canvas.requestPointerLock(); if (request && request.catch) request.catch(() => {}); } catch { /* refusé */ }
       }
@@ -906,7 +1076,7 @@ export function createLab(render, sim) {
         const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(ndc, camera);
         const hit = aimAt(raycaster.ray.origin, raycaster.ray.direction);
-        for (const fn of listeners.tap) fn(hit);
+        tap(hit);
       }
       event.stopImmediatePropagation();
     }
@@ -1014,6 +1184,20 @@ export function createLab(render, sim) {
     },
     headInRoom,
     room,
+    /** Salle des équipements (render/equipment/room.mjs) : on y entre par la porte du fond. */
+    enterEquipmentRoom,
+    leaveEquipmentRoom,
+    toggleEquipmentRoom,
+    get inEquipmentRoom() { return inAnnex; },
+    get equipmentRoom() { return annex; },
+    onRoom(fn) { listeners.room.add(fn); return () => listeners.room.delete(fn); },
+    /** Refus d'un geste dans la salle des équipements : 'fixed', 'full', 'nofit'. */
+    onNotice(fn) { listeners.notice.add(fn); return () => listeners.notice.delete(fn); },
+    carryToLab,
+    /** Steve sort avec un modèle ou un câble de la simulation en main : fn({ ref } ou { cable }). */
+    onCarry(fn) { listeners.carry.add(fn); return () => listeners.carry.delete(fn); },
+    /** Équipement tenu en main dans la salle des équipements : { id } ou null. */
+    get heldEquipment() { return annex ? annex.held : null; },
     onTarget(fn) { listeners.target.add(fn); return () => listeners.target.delete(fn); },
     onMode(fn) { listeners.mode.add(fn); return () => listeners.mode.delete(fn); },
     onTap(fn) { listeners.tap.add(fn); return () => listeners.tap.delete(fn); },

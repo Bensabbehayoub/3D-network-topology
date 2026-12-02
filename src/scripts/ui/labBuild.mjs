@@ -452,6 +452,10 @@ export function initLabBuild(app) {
 
   return {
     get held() { return held; },
+    /** Prend en main un nouvel équipement du catalogue de la simulation (apporté de la salle des équipements). */
+    takeNew(type, model) { takeNewDevice(type, model); },
+    /** Prend en main un câble du catalogue de la simulation (apporté de la salle des équipements). */
+    takeCableInHand(cable) { takeCable(cable); },
     get spot() { return spot; },
     click,
     /** F : prendre ce qui est visé, ou reposer ce qu'on a en main. */

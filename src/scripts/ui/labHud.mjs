@@ -10,10 +10,11 @@
 //
 // Touches : ZQSD / WASD marcher · souris regarder · clic sélectionner (ou prendre, poser,
 // brancher : labBuild.mjs) · F prendre / reposer · R tourner un meuble · E console ·
-// V survol / marche · B construire · Échap libérer la souris · L mode classique / retour au labo.
+// V survol / marche · B construire · G salle des équipements (ou la porte verte) · Échap libérer la souris · L mode classique / retour au labo.
 
 import { Topics } from '../sim/events.mjs';
 import { MODELS, CABLES, cableSummary, modelOf, systemOf } from '../sim/catalog.mjs';
+import { equipmentOf, labModelOf, CABLE_REELS } from '../render/equipment/catalog.mjs';
 import { FURNITURE } from '../render/labLayout.mjs';
 import * as B from '../sim/builder.mjs';
 import { el } from './dom.mjs';
@@ -52,6 +53,26 @@ registerStrings({
     'lab.missions': 'Missions',
     'lab.console': 'Console',
     'lab.select': 'Choisir',
+    'lab.annex': 'Salle des équipements',
+    'lab.annexBack': 'Retour au labo',
+    'lab.annexTitle': 'Baies 19 pouces : cœur de réseau, accès, serveurs, sécurité · touche G',
+    'lab.annexBackTitle': 'Repasser la porte et revenir dans le laboratoire · touche G',
+    'lab.annexDoor': 'Salle des équipements',
+    'lab.annexDoorHint': 'Clic : entrer dans la salle des baies 19 pouces',
+    'lab.annexExitHint': 'Clic : revenir dans le laboratoire',
+    'lab.equipmentTake': 'Clic ou F : le prendre en main',
+    'lab.equipmentAdd': 'E : l\'emporter dans le labo (modèle de la simulation)',
+    'lab.equipmentHeld': 'En main : {name}',
+    'lab.equipmentPut': 'Clic ou F : le poser ici',
+    'lab.equipmentNoPut': 'Ça ne tient pas ici (U pris, trop profond, ou passage bloqué)',
+    'lab.equipmentBack': 'F ailleurs : le remettre où il était',
+    'lab.notice.fixed': 'Fixé au plafond : on ne peut pas le prendre.',
+    'lab.notice.full': 'Impossible à prendre : retirez d\'abord ce qu\'il porte.',
+    'lab.notice.nofit': 'Ça ne tient pas ici : U déjà pris, trop profond ou passage bloqué.',
+    'lab.equipmentCarried': '{name} dans vos mains : installez-le sur une baie ou un bureau du labo, puis reliez-le (onglet Construire).',
+    'lab.equipment': 'Équipement',
+    'lab.equipmentRack': '{rack} · U{u}',
+    'lab.equipmentWhere': 'Emplacement : {where}',
   },
   en: {
     'lab.enter': 'Back to the lab',
@@ -82,6 +103,26 @@ registerStrings({
     'lab.missions': 'Missions',
     'lab.console': 'Console',
     'lab.select': 'Choose',
+    'lab.annex': 'Equipment room',
+    'lab.annexBack': 'Back to the lab',
+    'lab.annexTitle': '19-inch racks: core, access, servers, security · G key',
+    'lab.annexBackTitle': 'Go back through the door into the laboratory · G key',
+    'lab.annexDoor': 'Equipment room',
+    'lab.annexDoorHint': 'Click: enter the 19-inch rack room',
+    'lab.annexExitHint': 'Click: go back to the laboratory',
+    'lab.equipmentTake': 'Click or F: pick it up',
+    'lab.equipmentAdd': 'E: take it to the lab (simulator model)',
+    'lab.equipmentHeld': 'Holding: {name}',
+    'lab.equipmentPut': 'Click or F: put it here',
+    'lab.equipmentNoPut': 'It does not fit here (U taken, too deep, or aisle blocked)',
+    'lab.equipmentBack': 'F elsewhere: put it back where it was',
+    'lab.notice.fixed': 'Fixed to the ceiling: it cannot be picked up.',
+    'lab.notice.full': 'Cannot pick it up: remove what it carries first.',
+    'lab.notice.nofit': 'It does not fit here: U already taken, too deep or aisle blocked.',
+    'lab.equipmentCarried': '{name} in your hands: install it on a rack or desk in the lab, then connect it (Build tab).',
+    'lab.equipment': 'Equipment',
+    'lab.equipmentRack': '{rack} · U{u}',
+    'lab.equipmentWhere': 'Location: {where}',
   },
 });
 
@@ -104,7 +145,9 @@ export function initLabHud(app) {
   // Un seul bouton pour changer de vue, en haut à droite de la scène : « Mode classique » dans le
   // labo (à côté de « Survol / Marcher »), « Retour au labo » en mode classique.
   const viewButton = el('button', { type: 'button', class: 'btn', id: 'lab-view', onclick: () => (lab.active ? lab.exit() : lab.enter()) });
-  const bar = el('div', { class: 'lab-bar' }, modeButton, viewButton);
+  // Salle des équipements : même geste dans les deux sens (bouton, touche G ou clic sur la porte).
+  const roomButton = el('button', { type: 'button', class: 'btn', id: 'lab-room', hidden: true, onclick: () => lab.toggleEquipmentRoom() });
+  const bar = el('div', { class: 'lab-bar' }, roomButton, modeButton, viewButton);
   const touchButtons = el('div', { class: 'lab-touch-actions' },
     el('button', { type: 'button', class: 'btn btn-primary', id: 'lab-touch-console', onclick: () => act('console') }, t('lab.console')),
     el('button', { type: 'button', class: 'btn', id: 'lab-touch-select', onclick: () => act('select') }, t('lab.select')),
@@ -159,6 +202,25 @@ export function initLabHud(app) {
       title = cable.name;
       lines = [localize(cableSummary(target.cable)), localize(cable.description)];
       hint = t('lab.cable');
+    } else if (target.kind === 'annexDoor') {
+      title = lab.inEquipmentRoom ? t('lab.annexBack') : t('lab.annexDoor');
+      hint = lab.inEquipmentRoom ? t('lab.annexExitHint') : t('lab.annexDoorHint');
+    } else if (target.kind === 'equipment') {
+      const spec = equipmentOf(target.id);
+      title = spec ? localize(spec.name) : target.id;
+      lines = [spec ? localize(spec.description) : '', target.u ? t('lab.equipmentRack', { rack: target.rack, u: target.u }) : t('lab.equipmentWhere', { where: target.where })];
+      hint = t('lab.equipmentTake');
+      if (spec && labModelOf(target.id) && MODELS[labModelOf(target.id)]) lines.push(t('lab.equipmentAdd'));
+    } else if (target.kind === 'reel') {
+      const reel = CABLE_REELS[target.id];
+      title = reel ? localize(reel.name) : target.id;
+      lines = CABLES[target.id] ? [localize(cableSummary(target.id)), t('lab.equipmentAdd')] : [];
+      hint = t('lab.equipmentTake');
+    } else if (target.kind === 'rackBay' || target.kind === 'annexFloor') {
+      const spec = equipmentOf(target.id);
+      title = t('lab.equipmentHeld', { name: localize(spec.name) });
+      lines = target.kind === 'rackBay' ? [t('lab.equipmentRack', { rack: target.rack, u: target.u })] : [];
+      hint = target.fits ? t('lab.equipmentPut') : t('lab.equipmentNoPut');
     } else if (target.kind === 'packet') {
       const { packet } = target;
       title = packet.label;
@@ -207,6 +269,16 @@ export function initLabHud(app) {
       if (app.selection) app.selection.select({ kind: 'packet', packet: target.packet });
       return;
     }
+    if (target.kind === 'reel') {
+      if (what === 'console' && CABLES[target.id]) lab.carryToLab(target); // E : un câble de la simulation, dans les mains du labo
+      return;
+    }
+    if (target.kind === 'equipment') {
+      // E : l'emporter dans le labo (modèle de la simulation) ; il arrive dans les mains de Steve.
+      const spec = equipmentOf(target.id);
+      if (what === 'console' && spec && labModelOf(target.id) && MODELS[labModelOf(target.id)]) lab.carryToLab(target);
+      return;
+    }
     if (target.kind !== 'device') return;
     if (app.selection) app.selection.select({ kind: 'device', id: target.id });
     if (what === 'console' && app.terminals) {
@@ -244,6 +316,7 @@ export function initLabHud(app) {
     }
     if (event.code === 'KeyE') act('console', lab.target || lastTouched);
     else if (event.code === 'KeyV') lab.toggleMode();
+    else if (event.code === 'KeyG') lab.toggleEquipmentRoom();
     else if (event.code === 'KeyL') lab.exit();
     else if (event.code === 'KeyB' && app.tabs) {
       if (document.pointerLockElement) document.exitPointerLock();
@@ -281,6 +354,7 @@ export function initLabHud(app) {
     viewButton.textContent = on ? t('lab.exit') : t('lab.enter');
     viewButton.title = on ? t('lab.exitTitle') : t('lab.enterTitle');
     modeButton.hidden = !on;
+    paintRoom();
     modeButton.textContent = mode === 'walk' ? t('lab.overview') : t('lab.walk');
     crosshair.hidden = mode !== 'walk';
     keys.textContent = touch ? t('lab.keysTouch') : t('lab.keys');
@@ -290,6 +364,13 @@ export function initLabHud(app) {
     paintResume();
     if (on && !welcomed && !(render.isPresenting && render.isPresenting())) showWelcome();
     if (!on) welcome.hidden = true;
+  }
+  function paintRoom() {
+    const on = lab.active;
+    const inside = lab.inEquipmentRoom;
+    roomButton.hidden = !on;
+    roomButton.textContent = inside ? t('lab.annexBack') : t('lab.annex');
+    roomButton.title = inside ? t('lab.annexBackTitle') : t('lab.annexTitle');
   }
   function paintResume() {
     resume.hidden = touch || !lab.active || lab.mode !== 'walk' || document.pointerLockElement === render.domElement || !welcome.hidden;
@@ -313,6 +394,18 @@ export function initLabHud(app) {
   }
 
   lab.onMode(paintMode);
+  // Steve sort de la salle des équipements avec un modèle de la simulation : il le tient, à installer sur un meuble.
+  lab.onCarry((carried) => {
+    if (carried.cable) {
+      if (build) build.takeCableInHand(carried.cable);
+      toast(t('lab.cableChosen', { cable: CABLES[carried.cable].name }));
+    } else {
+      if (build) build.takeNew(MODELS[carried.ref].type, carried.ref);
+      toast(t('lab.equipmentCarried', { name: MODELS[carried.ref].name }));
+    }
+  });
+  lab.onNotice((code) => toast(t(`lab.notice.${code}`)));
+  lab.onRoom(() => { paintRoom(); paintCard(lab.target); });
   paintMode(lab.active ? lab.mode : null); // libellé du bouton dès l'ouverture (mode classique avec ?classique)
   sim.on(Topics.SCENARIO_LOADED, paintPoster);
   onLangChange(() => {
