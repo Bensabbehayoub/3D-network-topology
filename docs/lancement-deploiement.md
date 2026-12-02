@@ -66,7 +66,8 @@ Sur une pull request, seuls les tests sont lancés.
    - *Require a pull request before merging*, avec 1 approbation (option : *Require review from Code Owners*) ;
    - *Require status checks to pass* → choisir le contrôle **Tests** ;
    - interdire les *force pushes*.
-3. Dans `.github/CODEOWNERS`, remplacer les quatre identifiants `@GITHUB-…` par les vrais noms d'utilisateur.
+3. Dans `.github/CODEOWNERS`, les quatre propriétaires sont désignés par leur identifiant GitHub ; chacun doit avoir
+   l'accès en écriture au dépôt pour que GitHub lui demande la relecture.
 
 Après le premier déploiement, l'adresse du site s'affiche dans **Settings → Pages** et dans l'onglet **Actions** :
 `https://<compte>.github.io/<depot>/`. La reporter dans le `README.md`.
