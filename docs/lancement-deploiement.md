@@ -135,15 +135,18 @@ Le compte GitHub qui possède le dépôt (ou un administrateur) doit autoriser l
    GitHub de Vercel sur ce dépôt si elle est demandée).
 3. Laisser les réglages proposés : *Framework Preset* « Other », *Root Directory* `./`. Le build et le dossier publié
    sont lus dans `vercel.json`. Cliquer **Deploy**.
-4. Une fois le premier déploiement terminé, l'adresse de production (`https://<projet>.vercel.app`) s'affiche dans
+4. Une fois le premier déploiement terminé, l'adresse de production s'affiche dans
    le tableau de bord. La reporter dans le `README.md`.
 
 **Settings → Git → Production Branch** doit être `main` (valeur par défaut).
 
 ### Vérifier le déploiement Vercel
 
-Mêmes contrôles que pour GitHub Pages (section 2), sur l'adresse `https://<projet>.vercel.app`. La vérification HTTPS
-se lance aussi à la main : `node src/assets/models/tools/verify-https.mjs https://<projet>.vercel.app/`.
+Adresse de production : **https://3d-network-topology-phi.vercel.app/**
+
+Mêmes contrôles que pour GitHub Pages (section 2). La vérification HTTPS automatique de la CI (après chaque
+déploiement et chaque lundi) contrôle les deux adresses ; à la main :
+`node src/assets/models/tools/verify-https.mjs https://3d-network-topology-phi.vercel.app/`.
 
 ## 4. Publier une version
 
