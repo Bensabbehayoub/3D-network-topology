@@ -4,7 +4,7 @@
 > `src/scripts/ui/editorPanel.mjs` (onglet Construire), `src/scripts/render/dragControls.mjs` (glisser).
 > Tests : `src/scripts/tests/builder.test.mjs`.
 
-![L'éditeur : réseau construit, réglages de PC1](captures/editeur.jpg)
+![L'éditeur : le réseau du scénario Débit en cours de modification, réglages de PC1](captures/editeur.jpg)
 
 ## Utilisation
 
