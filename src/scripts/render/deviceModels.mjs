@@ -11,6 +11,9 @@
 // Tous les voyants d'un équipement forment UN seul objet (InstancedMesh) : un appel de dessin.
 // Géométries, matériaux et textures sont partagés entre équipements (mobile, VR).
 //
+// Les matériaux, géométries et fonctions de base sont exportés : la salle des équipements
+// (render/equipment/) construit ses modèles avec les mêmes briques, sans les recopier.
+//
 // L'objet rendu porte dans userData :
 //   ports : { nom: Vector3 }  point de branchement de chaque port (repère du modèle) ;
 //   leds  : { mesh, ports: { nom: { link: [i…], act: [i…] } }, status: [i…] }.
@@ -19,15 +22,16 @@ import * as THREE from 'three';
 import { deviceLayout, LED_COLORS } from './deviceLayout.mjs';
 import { mergeStatic } from './mergeStatic.mjs';
 
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const cache = new Map();
-const shared = (key, make) => {
+export const shared = (key, make) => {
   if (!cache.has(key)) cache.set(key, make());
   return cache.get(key);
 };
-const standard = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.1, ...extra });
+export const standard = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.1, ...extra });
 
 // --- Matériaux partagés
-const MAT = {
+export const MAT = {
   chassis: () => shared('m:chassis', () => standard(0x5d646e, { metalness: 0.7, roughness: 0.38 })),
   chassisBeige: () => shared('m:chassisBeige', () => standard(0xd9cfb6, { roughness: 0.65, metalness: 0 })),
   silver: () => shared('m:silver', () => standard(0xc5cad2, { metalness: 0.9, roughness: 0.28 })),
@@ -41,7 +45,7 @@ const MAT = {
 };
 
 // --- Géométries partagées
-const GEO = {
+export const GEO = {
   jackFrame: () => shared('g:jackFrame', () => new THREE.BoxGeometry(0.074, 0.06, 0.016)),
   jackHole: () => shared('g:jackHole', () => new THREE.BoxGeometry(0.058, 0.044, 0.018)),
   sfpCage: () => shared('g:sfpCage', () => new THREE.BoxGeometry(0.1, 0.045, 0.016)),
@@ -83,7 +87,7 @@ export function roundedBox(width, height, depth, radius = 0.015) {
 }
 
 /** Maillage d'une boîte unité mise à l'échelle (géométrie partagée). */
-function block(material, size, at) {
+export function block(material, size, at) {
   const mesh = new THREE.Mesh(GEO.unit(), material);
   mesh.scale.set(...size);
   mesh.position.set(...at);
@@ -91,7 +95,7 @@ function block(material, size, at) {
 }
 
 /** Texture dessinée dans un canevas, mise en cache. */
-function canvasTexture(key, width, height, draw) {
+export function canvasTexture(key, width, height, draw) {
   return shared('t:' + key, () => {
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -104,7 +108,7 @@ function canvasTexture(key, width, height, draw) {
   });
 }
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+export const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 /** Façade imprimée d'un boîtier : fond brossé, liseré du type, marque, modèle, numéros des ports. */
 function frontTexture(layout, faceWidth) {
@@ -200,7 +204,7 @@ function lidTexture(layout) {
 }
 
 /** Voyants : une seule InstancedMesh par équipement ; renvoie l'index de chaque voyant. */
-function buildLeds(group, layout) {
+export function buildLeds(group, layout) {
   const entries = [];
   const ports = {};
   for (const port of layout.ports) {
@@ -236,17 +240,22 @@ function buildLeds(group, layout) {
 }
 
 /** Prises RJ45 et cages SFP (deux InstancedMesh chacune : cadre et ouverture). */
-function buildJacks(group, layout) {
+export function buildJacks(group, layout) {
   const rj45 = layout.ports.filter((port) => port.kind === 'rj45');
   const sfp = layout.ports.filter((port) => port.kind === 'sfp');
   const matrix = new THREE.Matrix4();
+  const turn = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const position = new THREE.Vector3();
   const place = (list, geometry, material, dz) => {
     if (!list.length) return;
     const mesh = new THREE.InstancedMesh(geometry, material, list.length);
     list.forEach((port, i) => {
       const back = port.face === 'back';
-      matrix.makeRotationY(back ? Math.PI : 0).setPosition(port.x, port.y, port.z + (back ? -dz : dz));
-      mesh.setMatrixAt(i, matrix);
+      // `port.scale` (facultatif) : prises plus petites sur les façades denses (48 ports, salle des équipements).
+      const s = port.scale || 1;
+      turn.setFromAxisAngle(Y_AXIS, back ? Math.PI : 0);
+      mesh.setMatrixAt(i, matrix.compose(position.set(port.x, port.y, port.z + (back ? -dz : dz)), turn, scale.set(s, s, 1)));
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();

@@ -85,6 +85,10 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
       if (!aimed) return;
       if (aimed.kind === 'floor') {
         render.lab.teleportVR(aimed.aimed.point);
+      } else if (aimed.kind === 'annexDoor') {
+        render.lab.toggleEquipmentRoom(); // porte du labo ↔ salle des équipements
+      } else if (aimed.kind === 'equipment') {
+        // Équipement de la salle des baies : fiche seulement (pas de sélection de la simulation).
       } else if (aimed.kind === 'catalog') {
         if (app.labHud) app.labHud.addFromCatalog(aimed.aimed.type, aimed.aimed.model);
       } else if (aimed.kind === 'cable') {

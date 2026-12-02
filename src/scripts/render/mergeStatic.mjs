@@ -56,3 +56,56 @@ export function mergeStatic(root) {
   }
   return merged;
 }
+
+/**
+ * Fusionne les InstancedMesh FIXES d'un groupe qui partagent la même géométrie et le même matériau en un
+ * seul : les voyants, prises et modules d'une soixantaine d'équipements (salle des équipements) passent
+ * de plusieurs centaines d'appels de dessin à une vingtaine. Les matrices sont recalculées dans le
+ * repère de `root`, les couleurs par instance sont conservées (blanc si l'original n'en avait pas).
+ * À appeler pour un décor qui ne bouge plus : les voyants animés (portLeds.mjs) ne doivent pas passer par là.
+ * Les objets marqués userData.keep sont laissés tels quels.
+ * @returns {THREE.InstancedMesh[]} les maillages créés (à libérer avec dispose() : leurs géométries sont partagées, pas à libérer)
+ */
+export function mergeInstances(root) {
+  root.updateMatrixWorld(true);
+  const inverse = root.matrixWorld.clone().invert();
+  const buckets = new Map();
+  root.traverse((object) => {
+    if (!object.isInstancedMesh || object.userData.keep || Array.isArray(object.material) || object.material.transparent) return;
+    const key = `${object.geometry.uuid}|${object.material.uuid}`;
+    if (!buckets.has(key)) buckets.set(key, { geometry: object.geometry, material: object.material, meshes: [] });
+    buckets.get(key).meshes.push(object);
+  });
+  const created = [];
+  const local = new THREE.Matrix4();
+  const color = new THREE.Color();
+  for (const { geometry, material, meshes } of buckets.values()) {
+    const count = meshes.reduce((sum, mesh) => sum + mesh.count, 0);
+    const colored = meshes.some((mesh) => mesh.instanceColor);
+    const merged = new THREE.InstancedMesh(geometry, material, count);
+    let index = 0;
+    for (const mesh of meshes) {
+      const toRoot = new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld);
+      for (let i = 0; i < mesh.count; i += 1) {
+        mesh.getMatrixAt(i, local);
+        merged.setMatrixAt(index, local.premultiply(toRoot));
+        if (colored) {
+          if (mesh.instanceColor) mesh.getColorAt(i, color); else color.set(0xffffff);
+          merged.setColorAt(index, color);
+        }
+        index += 1;
+      }
+    }
+    merged.instanceMatrix.needsUpdate = true;
+    if (merged.instanceColor) merged.instanceColor.needsUpdate = true;
+    merged.computeBoundingSphere();
+    merged.castShadow = false; // des milliers de petites pièces : l'ombre de contact et celle des boîtiers suffisent
+    merged.receiveShadow = true;
+    merged.raycast = () => {}; // décor : la visée passe par des volumes invisibles
+    merged.userData.merged = true;
+    for (const mesh of meshes) mesh.parent.remove(mesh);
+    root.add(merged);
+    created.push(merged);
+  }
+  return created;
+}

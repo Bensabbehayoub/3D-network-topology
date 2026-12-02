@@ -45,8 +45,8 @@ const TYPE_FORMS = Object.freeze({ host: 'workstation', server: 'rack2u', switch
 const BEIGE = new Set(['pc-fe', 'sw-8f']);
 
 // Gabarit des prises en façade.
-const JACK = Object.freeze({ width: 0.074, height: 0.06, pitch: 0.088, groupGap: 0.03, group: 6 });
-const SFP = Object.freeze({ width: 0.1, height: 0.045, pitch: 0.12 });
+export const JACK = Object.freeze({ width: 0.074, height: 0.06, pitch: 0.088, groupGap: 0.03, group: 6 });
+export const SFP = Object.freeze({ width: 0.1, height: 0.045, pitch: 0.12 });
 const LEFT_ZONE = 0.34; // marque, modèle et voyants d'état, à gauche de la façade
 const RIGHT_MARGIN = 0.1;
 
