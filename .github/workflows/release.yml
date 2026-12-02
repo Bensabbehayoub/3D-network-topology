@@ -21,13 +21,10 @@ jobs:
         with:
           node-version: '26.13.1'
       - run: npm test
-      - run: node src/assets/models/tools/generate-precache.mjs
+      - name: Construire le site (liste du cache, puis src/ sans les tests ni les outils)
+        run: npm run build
       - name: Archive du site
-        run: |
-          # src/ est la racine du site ; les tests et les outils de développement n'en font pas partie.
-          cp -r src _site
-          rm -rf _site/scripts/tests _site/assets/models/tools
-          cd _site && zip -r ../3d-network-topology-${{ github.ref_name }}.zip .
+        run: cd dist && zip -r ../3d-network-topology-${{ github.ref_name }}.zip .
       - name: Créer la release
         env:
           GH_TOKEN: ${{ github.token }}

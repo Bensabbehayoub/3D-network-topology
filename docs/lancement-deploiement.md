@@ -27,6 +27,7 @@ Puis ouvrir **http://localhost:8080** dans Chrome. `Ctrl+C` arrête le serveur. 
 | `npm start` | serveur local sur le port 8080 |
 | `npm test` | tous les tests automatiques (`node --test`) |
 | `node --test src/scripts/tests/tcp.test.mjs` | un seul fichier de tests |
+| `npm run build` | construit dans `dist/` le site prêt à publier (utilisé par Vercel, la CI et les releases) |
 | `npm run precache` | régénère `src/precache-manifest.mjs` |
 | `npm run models` | régénère les modèles GLB de `src/assets/models/` |
 | `npm run icons` | régénère les icônes PNG de `src/assets/icons/` |
@@ -50,9 +51,8 @@ Le déploiement est **automatique** : chaque fusion dans `main` lance `.github/w
 ```mermaid
 flowchart LR
   A["push sur main"] --> B["Tests<br/>npm test"]
-  B -- "réussite" --> C["Liste de cache<br/>generate-precache.mjs"]
-  C --> D["Assemblage de _site/<br/>fichiers utiles au navigateur"]
-  D --> E["GitHub Pages<br/>HTTPS"]
+  B -- "réussite" --> C["npm run build<br/>liste de cache, puis dist/"]
+  C --> E["GitHub Pages<br/>HTTPS"]
   B -- "échec" --> X["Pas de déploiement"]
 ```
 
@@ -74,9 +74,10 @@ Après le premier déploiement, l'adresse du site s'affiche dans **Settings → 
 
 ### Ce qui est publié
 
-Le dossier `src/`, racine du site, avec `precache-manifest.mjs` généré par la CI. Deux de ses sous-dossiers sont
-retirés car le navigateur n'en a pas besoin : `src/scripts/tests/` et `src/assets/models/tools/`. La documentation
-reste dans le dépôt.
+Le dossier `dist/` construit par `npm run build` (`src/assets/models/tools/build-site.mjs`) : le contenu de `src/`,
+racine du site, avec `precache-manifest.mjs`, sans `src/scripts/tests/` ni `src/assets/models/tools/` dont le
+navigateur n'a pas besoin. La documentation reste dans le dépôt. Vercel, GitHub Pages et l'archive des releases
+publient ce même dossier.
 
 ### Vérifier un déploiement
 
@@ -109,7 +110,42 @@ La `version` de `precache-manifest.mjs` est une empreinte du contenu des fichier
 Service Worker déployé est différent : le navigateur l'installe en arrière-plan, crée un nouveau cache et supprime
 l'ancien. La nouvelle version s'affiche **au rechargement suivant**.
 
-## 3. Publier une version
+## 3. Mise en production sur Vercel
+
+GitHub Pages reste en place ; **Vercel est l'hébergement de production**. Il reconstruit et publie le site à chaque
+fusion dans `main`, et crée un **aperçu** (adresse provisoire) pour chaque pull request.
+
+```mermaid
+flowchart LR
+  A["fusion dans main"] --> B["Vercel<br/>npm run build"]
+  B --> C["dist/ publié<br/>production HTTPS"]
+  P["pull request"] --> D["Vercel<br/>npm run build"]
+  D --> E["aperçu<br/>adresse provisoire"]
+```
+
+La configuration est dans le dépôt : `vercel.json` (commande de build `npm run build`, dossier publié `dist/`, en-têtes
+de sécurité). La version de Node vient du champ `engines` de `package.json` (Node 26).
+
+### Réglages à faire une seule fois sur Vercel
+
+Le compte GitHub qui possède le dépôt (ou un administrateur) doit autoriser l'application Vercel sur ce dépôt.
+
+1. Sur [vercel.com](https://vercel.com), se connecter avec GitHub.
+2. **Add New… → Project**, puis **Import** du dépôt `3D-network-topology` (accepter l'installation de l'application
+   GitHub de Vercel sur ce dépôt si elle est demandée).
+3. Laisser les réglages proposés : *Framework Preset* « Other », *Root Directory* `./`. Le build et le dossier publié
+   sont lus dans `vercel.json`. Cliquer **Deploy**.
+4. Une fois le premier déploiement terminé, l'adresse de production (`https://<projet>.vercel.app`) s'affiche dans
+   le tableau de bord. La reporter dans le `README.md`.
+
+**Settings → Git → Production Branch** doit être `main` (valeur par défaut).
+
+### Vérifier le déploiement Vercel
+
+Mêmes contrôles que pour GitHub Pages (section 2), sur l'adresse `https://<projet>.vercel.app`. La vérification HTTPS
+se lance aussi à la main : `node src/assets/models/tools/verify-https.mjs https://<projet>.vercel.app/`.
+
+## 4. Publier une version
 
 ```bash
 git checkout main && git pull
@@ -122,7 +158,7 @@ L'étiquette déclenche `.github/workflows/release.yml` : tests, puis création 
 `3d-network-topology-v1.0.zip` du site. Cette archive sert aussi de **plan B pour la soutenance** : la décompresser,
 puis `npx serve` ou `python -m http.server 8080` dans le dossier, et ouvrir `http://localhost:8080`.
 
-## 4. Dépannage
+## 5. Dépannage
 
 | Symptôme | Cause probable | Solution |
 | --- | --- | --- |

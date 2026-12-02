@@ -50,18 +50,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.1'
-      - name: Générer la liste des fichiers à mettre en cache
-        run: node src/assets/models/tools/generate-precache.mjs
-      - name: Assembler le site (uniquement les fichiers utiles au navigateur)
-        run: |
-          # src/ est la racine du site ; les tests et les outils de développement n'en font pas partie.
-          cp -r src _site
-          rm -rf _site/scripts/tests _site/assets/models/tools
-          touch _site/.nojekyll
+      - name: Construire le site (liste du cache, puis src/ sans les tests ni les outils)
+        run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
+          path: dist
       - id: deployment
         uses: actions/deploy-pages@v4
 

@@ -21,8 +21,11 @@ export const OUTPUT = 'precache-manifest.mjs';
 export const ROOT_FILES = ['index.html', 'manifest.json'];
 /** Dossiers entièrement mis en cache. */
 export const DIRECTORIES = ['styles', 'scripts', 'scenarios', 'assets'];
+/** Dossiers de src/ réservés au développement : ni mis en cache, ni publiés (voir build-site.mjs). */
+export const NOT_PUBLISHED = ['scripts/tests', 'assets/models/tools'];
 /** Fichiers présents dans ces dossiers mais inutiles au navigateur : fichiers cachés, licences, tests et outils. */
-const IGNORED = /(^|\/)(\.[^/]*|LICENSE|VERSION|README\.md)$|^scripts\/tests\/|^assets\/models\/tools\//;
+const IGNORED = new RegExp(String.raw`(^|/)(\.[^/]*|LICENSE|VERSION|README\.md)$`
+  + NOT_PUBLISHED.map((directory) => `|^${directory}/`).join(''));
 
 function walk(directory, base, found) {
   for (const name of fs.readdirSync(directory).sort()) {

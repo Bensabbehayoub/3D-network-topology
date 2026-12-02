@@ -7,6 +7,7 @@
   "scripts": {
     "prestart": "node src/assets/models/tools/generate-precache.mjs",
     "start": "node src/assets/models/tools/serve.mjs",
+    "build": "node src/assets/models/tools/build-site.mjs",
     "test": "node --test",
     "precache": "node src/assets/models/tools/generate-precache.mjs",
     "models": "node src/assets/models/tools/make-models.mjs",
