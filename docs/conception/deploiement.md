@@ -38,7 +38,7 @@ flowchart LR
 
 | Nœud | Rôle | Technologie |
 | --- | --- | --- |
-| Poste du développeur | écrire, tester (`npm test`), essayer (`npm start`) | Git, Node.js ≥ 20 |
+| Poste du développeur | écrire, tester (`npm test`), essayer (`npm start`) | Git, Node.js ≥ 26 |
 | GitHub — dépôt | source de vérité ; `main` est protégée et toujours exécutable | Git, CODEOWNERS |
 | GitHub Actions | tests à chaque push ; déploiement automatique de `main` | `.github/workflows/ci.yml` |
 | GitHub Pages | hébergement statique en HTTPS, sous `https://<compte>.github.io/<depot>/` | aucun serveur applicatif |

@@ -12,6 +12,6 @@
     "models": "node tools/make-models.mjs",
     "icons": "node tools/make-icons.mjs"
   },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=26" },
   "license": "MIT"
 }

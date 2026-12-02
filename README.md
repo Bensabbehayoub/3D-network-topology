@@ -37,7 +37,7 @@ Rien à installer : un navigateur récent suffit, sur PC ou sur smartphone.
 
 ## Lancer en local
 
-Prérequis : [Node.js](https://nodejs.org) 20 ou plus récent. Aucune dépendance à installer.
+Prérequis : [Node.js](https://nodejs.org) 26 ou plus récent. Aucune dépendance à installer.
 
 ```bash
 git clone https://github.com/Bensabbehayoub/3D-network-topology.git
