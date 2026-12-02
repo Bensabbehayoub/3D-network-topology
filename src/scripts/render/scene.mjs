@@ -7,7 +7,7 @@
 //
 // Moteur (voir docs/choix-moteur-rendu.md) : WebGPURenderer de Three.js, en WebGPU SEULEMENT,
 // à l'écran comme en VR (src/scripts/xr/gpuBridge.mjs). Sans WebGPU, la scène ne s'affiche pas : un
-// message explique quels navigateurs conviennent (src/scripts/render/index.mjs). Pas de secours WebGL.
+// message explique quels navigateurs conviennent (src/scripts/render/index-render.mjs). Pas de secours WebGL.
 // La navigation (OrbitControls) fonctionne à la souris et au doigt :
 //   - glisser : tourner — molette ou pincement : zoomer — clic droit ou deux doigts : déplacer.
 

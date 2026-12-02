@@ -30,7 +30,7 @@ plus qu'un secours. Il a été retiré : l'application est désormais **100 % We
 | 1. vérifier WebGPU | `requireWebGPU()` (`src/scripts/render/webgpu.mjs`, testé) | `navigator.gpu` existe et `requestAdapter()` fournit une carte ; sinon `WebGPUUnavailableError` (`'absent'` ou `'adapter'`) |
 | 2. créer le moteur | `createScene()` (`src/scripts/render/scene.mjs`) | `new WebGPURenderer(…)` sans `forceWebGL`, puis `await renderer.init()` (l'accès à la carte est asynchrone) |
 | 3. refuser le repli | `createScene()` | si Three.js est passé malgré tout sur WebGL (`renderer.backend.isWebGPUBackend` faux), le moteur est libéré et `WebGPUUnavailableError('init')` est levée |
-| 4. prévenir l'utilisateur | `showFailure()` (`src/scripts/render/index.mjs`) | message en français et en anglais dans la scène ; le faux rendu (`mockRender.mjs`) prend le relais pour que le reste de l'application marche |
+| 4. prévenir l'utilisateur | `showFailure()` (`src/scripts/render/index-render.mjs`) | message en français et en anglais dans la scène ; le faux rendu (`mockRender.mjs`) prend le relais pour que le reste de l'application marche |
 | VR | `src/scripts/xr/gpuBridge.mjs` | deux voies, toutes deux en WebGPU : directe (`XRGPUBinding`) ou pont pour émulateur ; voir [vr-webgpu.md](vr-webgpu.md) |
 
 Un test (`src/scripts/tests/webgpu.test.mjs`) vérifie aussi qu'aucun fichier de `src/` ne réintroduit `forceWebGL`,

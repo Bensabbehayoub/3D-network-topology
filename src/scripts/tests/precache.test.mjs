@@ -14,7 +14,7 @@ function fakeSite() {
   };
   // Racine du site = src/ du dépôt.
   ['index.html', 'styles/styles.css', 'manifest.json', 'sw.mjs', 'README.md',
-    'scripts/main.mjs', 'scripts/simulation.mjs', 'scripts/ui/index.mjs', 'scenarios/ping.json',
+    'scripts/main.mjs', 'scripts/simulation.mjs', 'scripts/ui/index-ui.mjs', 'scenarios/ping.json',
     'assets/models/pc.glb', 'scripts/three/three.module.mjs', 'scripts/three/LICENSE',
     'scripts/tests/a.test.mjs', 'assets/models/tools/serve.mjs', 'scripts/.DS_Store'].forEach((file) => write(file));
   return { root, write };
@@ -24,7 +24,7 @@ test('pré-cache : seuls les fichiers utiles au navigateur sont listés', () => 
   const { root } = fakeSite();
   assert.deepEqual(listFiles(root), [
     'assets/models/pc.glb', 'index.html', 'manifest.json', 'scenarios/ping.json',
-    'scripts/main.mjs', 'scripts/simulation.mjs', 'scripts/three/three.module.mjs', 'scripts/ui/index.mjs',
+    'scripts/main.mjs', 'scripts/simulation.mjs', 'scripts/three/three.module.mjs', 'scripts/ui/index-ui.mjs',
     'styles/styles.css',
   ]);
 });

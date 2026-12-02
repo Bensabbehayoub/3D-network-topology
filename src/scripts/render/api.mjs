@@ -1,5 +1,5 @@
 // API de rendu : la liste des fonctions et propriétés que les autres modules ont le droit
-// d'utiliser. Le vrai rendu (index.mjs) et le faux (mockRender.mjs) fournissent exactement
+// d'utiliser. Le vrai rendu (index-render.mjs) et le faux (mockRender.mjs) fournissent exactement
 // cette liste ; un test le vérifie. Description détaillée : docs/api-rendu.md.
 
 export const RENDER_API = Object.freeze([

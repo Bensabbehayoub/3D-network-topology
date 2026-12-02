@@ -2,15 +2,15 @@
 // les quatre parties, chacune derrière une seule fonction, pour que personne n'ait
 // besoin de le modifier ensuite.
 //
-//   simulation.mjs        createSimulation()   moteur, protocoles          (Khalil)
-//   render/index.mjs      initRender()         scène 3D                    (Aziz)
-//   ui/index.mjs          initUI()             interface HTML              (Ramy)
-//   xr/index.mjs          initXR()             mode VR                     (Ayoub)
+//   simulation.mjs           createSimulation()   moteur, protocoles          (Khalil)
+//   render/index-render.mjs  initRender()         scène 3D                    (Aziz)
+//   ui/index-ui.mjs          initUI()             interface HTML              (Ramy)
+//   xr/index-xr.mjs          initXR()             mode VR                     (Ayoub)
 
 import { createSimulation } from './simulation.mjs';
-import { initRender } from './render/index.mjs';
-import { initUI } from './ui/index.mjs';
-import { initXR } from './xr/index.mjs';
+import { initRender } from './render/index-render.mjs';
+import { initUI } from './ui/index-ui.mjs';
+import { initXR } from './xr/index-xr.mjs';
 
 const SCENARIOS_DIR = 'scenarios/';
 

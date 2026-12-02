@@ -1,6 +1,6 @@
 # API de rendu
 
-`initRender({ container, sim })` (dans `src/scripts/render/index.mjs`) crée la scène et retourne **l'API de
+`initRender({ container, sim })` (dans `src/scripts/render/index-render.mjs`) crée la scène et retourne **l'API de
 rendu** : la seule chose que l'interface, la VR et l'animation des paquets ont le droit d'utiliser.
 La liste officielle est `RENDER_API` dans `src/scripts/render/api.mjs` ; `src/scripts/tests/render-api.test.mjs` vérifie
 que le vrai rendu et le mock la fournissent en entier.
