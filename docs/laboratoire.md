@@ -73,7 +73,7 @@ Chaque modèle a sa propre fiche (description, ports, débit, système). Elle s'
 **Construire**, sur l'étagère du labo et dans le viseur. Sur l'étagère, chaque modèle est aussi grand que la place le
 permet, sans dépasser sa taille dans la simulation : les PC y ont leur taille réelle.
 
-Chaque **câble** a aussi sa fiche (catalogue : `CABLES` et `cableSummary` dans `src/sim/catalog.mjs`) : vitesse maximale,
+Chaque **câble** a aussi sa fiche (catalogue : `CABLES` et `cableSummary` dans `src/scripts/sim/catalog.mjs`) : vitesse maximale,
 portée et usage (« Cat 6 — jusqu'à 10 Gb/s (1 Gb/s au-delà de 55 m) · 100 m maximum »). On la voit en visant un
 rouleau de l'étagère et sous la liste « Câble » de l'onglet Construire.
 
@@ -123,18 +123,18 @@ une fois la mission réussie. Les missions réussies restent cochées dans le na
 
 | Partie | Fichier | Membre |
 | --- | --- | --- |
-| VLAN, ACL, NAT, pare-feu | `src/sim/security.mjs`, `src/sim/devices/firewall.mjs`, `router.mjs`, `network.mjs` | Khalil (S6) |
-| Switch administrable | `src/sim/devices/switch.mjs` | Ayoub (S6) |
-| Pare-feu en 3D, câbles coupés | `tools/make-models.mjs`, `src/render/shapes.mjs`, `src/render/linkLoad.mjs` | Aziz (S6) |
-| Consoles et missions (logique) | `src/sim/cli.mjs`, `src/sim/config.mjs`, `src/sim/missions.mjs` | Khalil (S7) |
-| Fenêtre de console, onglet Missions, catalogue | `src/ui/terminal.mjs`, `src/ui/missions.mjs`, `src/ui/editorPanel.mjs` | Ramy (S7) |
-| Salle 3D, première personne, étagères | `src/render/lab.mjs`, `src/ui/labHud.mjs` | Aziz (S7) |
-| Plan de la salle (meubles, emplacements U, places), mains, gestes de construction | `src/render/labLayout.mjs`, `src/render/labHands.mjs`, `src/ui/labBuild.mjs` | amélioration du labo |
-| Baies, postes de travail, décor, chemins de câbles | `src/render/labFurniture.mjs`, `src/render/cableRoute.mjs`, `src/render/mergeStatic.mjs` | Aziz (S7, amélioration du rendu) |
-| Laboratoire en VR, clavier 3D | `src/xr/vrConsole.mjs`, `src/xr/controllers.mjs`, `src/xr/session.mjs` | Ayoub (S7) |
+| VLAN, ACL, NAT, pare-feu | `src/scripts/sim/security.mjs`, `src/scripts/sim/devices/firewall.mjs`, `router.mjs`, `network.mjs` | Khalil (S6) |
+| Switch administrable | `src/scripts/sim/devices/switch.mjs` | Ayoub (S6) |
+| Pare-feu en 3D, câbles coupés | `src/assets/models/tools/make-models.mjs`, `src/scripts/render/shapes.mjs`, `src/scripts/render/linkLoad.mjs` | Aziz (S6) |
+| Consoles et missions (logique) | `src/scripts/sim/cli.mjs`, `src/scripts/sim/config.mjs`, `src/scripts/sim/missions.mjs` | Khalil (S7) |
+| Fenêtre de console, onglet Missions, catalogue | `src/scripts/ui/terminal.mjs`, `src/scripts/ui/missions.mjs`, `src/scripts/ui/editorPanel.mjs` | Ramy (S7) |
+| Salle 3D, première personne, étagères | `src/scripts/render/lab.mjs`, `src/scripts/ui/labHud.mjs` | Aziz (S7) |
+| Plan de la salle (meubles, emplacements U, places), mains, gestes de construction | `src/scripts/render/labLayout.mjs`, `src/scripts/render/labHands.mjs`, `src/scripts/ui/labBuild.mjs` | amélioration du labo |
+| Baies, postes de travail, décor, chemins de câbles | `src/scripts/render/labFurniture.mjs`, `src/scripts/render/cableRoute.mjs`, `src/scripts/render/mergeStatic.mjs` | Aziz (S7, amélioration du rendu) |
+| Laboratoire en VR, clavier 3D | `src/scripts/xr/vrConsole.mjs`, `src/scripts/xr/controllers.mjs`, `src/scripts/xr/session.mjs` | Ayoub (S7) |
 
-Tests : `tests/lab.test.mjs`, `tests/labLayout.test.mjs`, `tests/cli.test.mjs`, `tests/missions.test.mjs`, et les références
-`tests/golden/vlan.txt`, `pare-feu.txt`, `securite-port.txt`.
+Tests : `src/scripts/tests/lab.test.mjs`, `src/scripts/tests/labLayout.test.mjs`, `src/scripts/tests/cli.test.mjs`, `src/scripts/tests/missions.test.mjs`, et les références
+`src/scripts/tests/golden/vlan.txt`, `pare-feu.txt`, `securite-port.txt`.
 
 ## 7. Choix de conception
 

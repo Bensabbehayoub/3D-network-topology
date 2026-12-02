@@ -5,9 +5,9 @@ chaque octet envoyé est acquitté.
 
 | | |
 | --- | --- |
-| Code | `src/sim/protocols/tcp.mjs` |
-| Tests | `tests/tcp.test.mjs` |
-| Scénario | `scenarios/tcp.json` |
+| Code | `src/scripts/sim/protocols/tcp.mjs` |
+| Tests | `src/scripts/tests/tcp.test.mjs` |
+| Scénario | `src/scenarios/tcp.json` |
 | Couche | transport — dépend d'ARP et d'ICMP |
 | Action de scénario | `{ "action": "tcp", "from": "pc1", "to": "srv1", "port": 5000, "data": "Bonjour SUP'COM" }` |
 

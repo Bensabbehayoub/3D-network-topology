@@ -5,13 +5,13 @@ C'était le premier risque du cahier des charges (« WebXR/WebGPU incompatibles 
 
 ## Décision
 
-**`WebGPURenderer` de Three.js, en WebGPU seulement**, version figée **r187** (`vendor/three/`, voir
-`vendor/three/VERSION`) : à l'écran comme en VR, l'application ne dessine qu'en WebGPU. Il n'y a **aucun secours
+**`WebGPURenderer` de Three.js, en WebGPU seulement**, version figée **r187** (`src/scripts/three/`, voir
+`src/scripts/three/VERSION`) : à l'écran comme en VR, l'application ne dessine qu'en WebGPU. Il n'y a **aucun secours
 WebGL**.
 
 | Situation au démarrage | Résultat |
 | --- | --- |
-| navigateur avec WebGPU et une carte graphique acceptée | **WebGPU** : la scène s'affiche, pastille « WebGPU » (un clic ouvre le panneau « Technologies », `src/ui/techPanel.mjs`) |
+| navigateur avec WebGPU et une carte graphique acceptée | **WebGPU** : la scène s'affiche, pastille « WebGPU » (un clic ouvre le panneau « Technologies », `src/scripts/ui/techPanel.mjs`) |
 | navigateur sans WebGPU | pas de scène 3D : message « Ce navigateur ne connaît pas WebGPU… » et liste des navigateurs qui conviennent |
 | WebGPU désactivé, carte ou pilote refusés | pas de scène 3D : message « WebGPU est désactivé ou cette carte graphique n'est pas prise en charge… » |
 | WebGPU qui échoue au démarrage du moteur | pas de scène 3D : message « WebGPU n'a pas pu démarrer… » (le passage automatique de Three.js sur son moteur WebGL est refusé) |
@@ -27,13 +27,13 @@ plus qu'un secours. Il a été retiré : l'application est désormais **100 % We
 
 | Étape | Où | Ce qui se passe |
 | --- | --- | --- |
-| 1. vérifier WebGPU | `requireWebGPU()` (`src/render/webgpu.mjs`, testé) | `navigator.gpu` existe et `requestAdapter()` fournit une carte ; sinon `WebGPUUnavailableError` (`'absent'` ou `'adapter'`) |
-| 2. créer le moteur | `createScene()` (`src/render/scene.mjs`) | `new WebGPURenderer(…)` sans `forceWebGL`, puis `await renderer.init()` (l'accès à la carte est asynchrone) |
+| 1. vérifier WebGPU | `requireWebGPU()` (`src/scripts/render/webgpu.mjs`, testé) | `navigator.gpu` existe et `requestAdapter()` fournit une carte ; sinon `WebGPUUnavailableError` (`'absent'` ou `'adapter'`) |
+| 2. créer le moteur | `createScene()` (`src/scripts/render/scene.mjs`) | `new WebGPURenderer(…)` sans `forceWebGL`, puis `await renderer.init()` (l'accès à la carte est asynchrone) |
 | 3. refuser le repli | `createScene()` | si Three.js est passé malgré tout sur WebGL (`renderer.backend.isWebGPUBackend` faux), le moteur est libéré et `WebGPUUnavailableError('init')` est levée |
-| 4. prévenir l'utilisateur | `showFailure()` (`src/render/index.mjs`) | message en français et en anglais dans la scène ; le faux rendu (`mockRender.mjs`) prend le relais pour que le reste de l'application marche |
-| VR | `src/xr/gpuBridge.mjs` | deux voies, toutes deux en WebGPU : directe (`XRGPUBinding`) ou pont pour émulateur ; voir [vr-webgpu.md](vr-webgpu.md) |
+| 4. prévenir l'utilisateur | `showFailure()` (`src/scripts/render/index.mjs`) | message en français et en anglais dans la scène ; le faux rendu (`mockRender.mjs`) prend le relais pour que le reste de l'application marche |
+| VR | `src/scripts/xr/gpuBridge.mjs` | deux voies, toutes deux en WebGPU : directe (`XRGPUBinding`) ou pont pour émulateur ; voir [vr-webgpu.md](vr-webgpu.md) |
 
-Un test (`tests/webgpu.test.mjs`) vérifie aussi qu'aucun fichier de `src/` ne réintroduit `forceWebGL`,
+Un test (`src/scripts/tests/webgpu.test.mjs`) vérifie aussi qu'aucun fichier de `src/` ne réintroduit `forceWebGL`,
 `?backend=webgl` ou un contexte WebGL.
 
 ## Navigateurs qui conviennent

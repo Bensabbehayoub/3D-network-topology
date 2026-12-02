@@ -5,12 +5,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prestart": "node tools/generate-precache.mjs",
-    "start": "node tools/serve.mjs",
+    "prestart": "node src/assets/models/tools/generate-precache.mjs",
+    "start": "node src/assets/models/tools/serve.mjs",
     "test": "node --test",
-    "precache": "node tools/generate-precache.mjs",
-    "models": "node tools/make-models.mjs",
-    "icons": "node tools/make-icons.mjs"
+    "precache": "node src/assets/models/tools/generate-precache.mjs",
+    "models": "node src/assets/models/tools/make-models.mjs",
+    "icons": "node src/assets/models/tools/make-icons.mjs"
   },
   "engines": { "node": ">=26" },
   "license": "MIT"

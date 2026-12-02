@@ -46,7 +46,7 @@ npm start        # puis ouvrir http://localhost:8080
 npm test         # tests automatiques
 ```
 
-Ouvrir `index.html` par un double-clic ne fonctionne pas (les modules JavaScript exigent un serveur) : passer par `npm start`.
+Ouvrir `src/index.html` par un double-clic ne fonctionne pas (les modules JavaScript exigent un serveur) : passer par `npm start`.
 
 ## Documentation
 
@@ -66,31 +66,38 @@ Ouvrir `index.html` par un double-clic ne fonctionne pas (les modules JavaScript
 ## Organisation du dépôt
 
 ```
-index.html, styles.css     page et style
-main.mjs                    assemble les quatre parties
-simulation.mjs, src/sim/    moteur de simulation, équipements, protocoles
-src/render/                scène 3D (Three.js, WebGPURenderer)
-src/ui/                    interface
-src/xr/                    mode VR (WebXR)
-scenarios/                 scénarios JSON
-assets/                    modèles GLB, icônes
-vendor/three/              Three.js r187 (version figée)
-manifest.json, sw.mjs       PWA
-tests/                     tests automatiques
-tools/                     serveur local et scripts de génération
-docs/                      documentation
+src/                        racine du site (servie par npm start, publiée sur GitHub Pages)
+├── index.html              page
+├── manifest.json, sw.mjs   PWA
+├── styles/styles.css       style
+├── scenarios/              scénarios JSON
+├── assets/
+│   ├── icons/              icônes
+│   └── models/             modèles GLB
+│       └── tools/          serveur local et scripts de génération (non publiés)
+└── scripts/
+    ├── main.mjs            assemble les quatre parties
+    ├── simulation.mjs      point d'entrée de la simulation
+    ├── sim/                moteur de simulation, équipements, protocoles
+    ├── render/             scène 3D (Three.js, WebGPURenderer)
+    ├── ui/                 interface
+    ├── xr/                 mode VR (WebXR)
+    ├── three/              Three.js r187 (version figée)
+    └── tests/              tests automatiques (non publiés)
+docs/                       documentation
+package.json, LICENSE       scripts npm, licence
 ```
 
 ## Ajouter un scénario
 
-1. Écrire `scenarios/mon-scenario.json` en suivant le [format](docs/format-scenario.md).
-2. L'ajouter à `scenarios/index.json`.
-3. `npm test` vérifie qu'il est valide ; `UPDATE_GOLDEN=1 node --test tests/regression.test.mjs` enregistre sa trace de référence.
+1. Écrire `src/scenarios/mon-scenario.json` en suivant le [format](docs/format-scenario.md).
+2. L'ajouter à `src/scenarios/index.json`.
+3. `npm test` vérifie qu'il est valide ; `UPDATE_GOLDEN=1 node --test src/scripts/tests/regression.test.mjs` enregistre sa trace de référence.
 
 ## Règles de contribution
 
 - Chacun ne modifie que ses fichiers (`.github/CODEOWNERS`). Un bug chez un autre = une issue assignée à son propriétaire.
-- Les contrats communs (`src/sim/events.mjs`, `src/sim/scenario.mjs`, le format des scénarios, `scenarios/index.json`, `index.html`) ne changent que par une pull request approuvée par les quatre.
+- Les contrats communs (`src/scripts/sim/events.mjs`, `src/scripts/sim/scenario.mjs`, le format des scénarios, `src/scenarios/index.json`, `src/index.html`) ne changent que par une pull request approuvée par les quatre.
 - Push quotidien sur sa branche `feature/<membre>-<sujet>` ; fusion dans `main` le mercredi et le dimanche, après `git pull --rebase origin main`.
 - `main` reste toujours exécutable : les tests passent avant toute fusion.
 
@@ -107,4 +114,4 @@ Superviseur : Dr. Eng. Mohamed Becha Kaaniche.
 
 ## Licence
 
-Code sous licence MIT (voir `LICENSE`). Three.js : licence MIT (`vendor/three/LICENSE`).
+Code sous licence MIT (voir `LICENSE`). Three.js : licence MIT (`src/scripts/three/LICENSE`).

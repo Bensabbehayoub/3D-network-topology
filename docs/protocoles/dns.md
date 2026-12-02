@@ -4,9 +4,9 @@
 
 | | |
 | --- | --- |
-| Code | `src/sim/protocols/dns.mjs` |
-| Tests | `tests/dns.test.mjs` |
-| Scénario | `scenarios/dns.json` |
+| Code | `src/scripts/sim/protocols/dns.mjs` |
+| Tests | `src/scripts/tests/dns.test.mjs` |
+| Scénario | `src/scenarios/dns.json` |
 | Couche | application — transporté par UDP, port 53 |
 | Action de scénario | `{ "action": "dns", "from": "pc1", "name": "www.supcom.tn" }` |
 

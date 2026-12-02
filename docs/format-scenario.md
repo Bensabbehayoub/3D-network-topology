@@ -1,11 +1,11 @@
 # Format des fichiers de scénario
 
 > **Contrat commun.** Toute modification de ce format passe par une pull request approuvée
-> par les quatre membres. Le code qui le vérifie est `src/sim/scenario.mjs` (`validateScenario`).
+> par les quatre membres. Le code qui le vérifie est `src/scripts/sim/scenario.mjs` (`validateScenario`).
 
-Un scénario est un fichier JSON du dossier `scenarios/`. Il décrit **une topologie** (équipements,
+Un scénario est un fichier JSON du dossier `src/scenarios/`. Il décrit **une topologie** (équipements,
 adresses, câbles) et **des étapes** à jouer. Ajouter un scénario ne demande aucune ligne de
-JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `scenarios/index.json`.
+JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `src/scenarios/index.json`.
 
 ## Exemple minimal
 
@@ -42,7 +42,7 @@ JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `scenarios/inde
 | `id` | oui | identifiant en minuscules, chiffres et tirets ; **égal au nom du fichier** sans `.json` |
 | `title`, `summary` | oui | textes `{ "fr": …, "en": … }` |
 | `objectives` | non | `{ "fr": [ … ], "en": [ … ] }` : ce qu'il faut observer |
-| `protocols` | oui | protocoles à charger (`src/sim/protocols/<id>.mjs`) ; leurs dépendances suivent toutes seules |
+| `protocols` | oui | protocoles à charger (`src/scripts/sim/protocols/<id>.mjs`) ; leurs dépendances suivent toutes seules |
 | `devices` | oui | équipements (au moins un) |
 | `links` | non | câbles |
 | `steps` | oui | étapes jouées dans l'ordre (la liste peut être vide) |
@@ -51,7 +51,7 @@ JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `scenarios/inde
 
 ### Plan de la salle (`lab`)
 
-Écrit par les gestes du laboratoire (`src/ui/labBuild.mjs`) ; lu par `src/render/labLayout.mjs` (`layoutOf`, testé).
+Écrit par les gestes du laboratoire (`src/scripts/ui/labBuild.mjs`) ; lu par `src/scripts/render/labLayout.mjs` (`layoutOf`, testé).
 
 ```json
 "lab": {
@@ -85,7 +85,7 @@ JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `scenarios/inde
 | `dns` | serveur DNS utilisé par l'hôte |
 | `routes` | routes statiques d'un routeur : `[{ network, prefix, via }]` |
 | `services` | applications d'un serveur : `udp.listen`, `tcp.listen`, `dns.records`, `dhcp`, `http.pages` |
-| `model` | modèle du catalogue (`src/sim/catalog.mjs`), ex. `sw-24g`, `pc-fe` ; sinon le modèle par défaut du type |
+| `model` | modèle du catalogue (`src/scripts/sim/catalog.mjs`), ex. `sw-24g`, `pc-fe` ; sinon le modèle par défaut du type |
 
 | `type: "firewall"` | pare-feu à états (laboratoire) : comme un routeur, plus des zones sur ses interfaces |
 | `vlans` | switch administrable : `{ "10": "ADMIN", "20": "ETUDIANTS" }` (le VLAN 1 existe toujours) |
@@ -132,7 +132,7 @@ Chaque étape lance une **action**. Le protocole qui déclare cette action dans 
 `title` et `explanation` (`{ fr, en }`) sont facultatifs : ils s'affichent dans le panneau des explications.
 L'étape suivante démarre quand plus aucun paquet ne circule.
 
-## Catalogue (`scenarios/index.json`)
+## Catalogue (`src/scenarios/index.json`)
 
 ```json
 { "default": "ping.json",

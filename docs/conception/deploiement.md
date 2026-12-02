@@ -16,11 +16,11 @@ flowchart LR
 
   subgraph client["Appareil de l'utilisateur (PC ou smartphone)"]
     subgraph nav["Navigateur (Chrome)"]
-      html["Interface HTML<br/>index.html, styles.css, src/ui/"]
-      three["Three.js — WebGPU<br/>(100 % WebGPU)<br/>src/render/"]
-      sim["Simulation<br/>simulation.mjs, src/sim/"]
-      xr["WebXR Device API<br/>src/xr/"]
-      sw["Service Worker<br/>sw.mjs + Cache Storage"]
+      html["Interface HTML<br/>src/index.html, src/styles/styles.css, src/scripts/ui/"]
+      three["Three.js — WebGPU<br/>(100 % WebGPU)<br/>src/scripts/render/"]
+      sim["Simulation<br/>src/scripts/simulation.mjs, src/scripts/sim/"]
+      xr["WebXR Device API<br/>src/scripts/xr/"]
+      sw["Service Worker<br/>src/sw.mjs + Cache Storage"]
       html <--> sim
       sim --> three
       three <--> xr
@@ -49,7 +49,7 @@ flowchart LR
 
 - **Aucun backend** : le site est un ensemble de fichiers statiques. Les scénarios sont des fichiers JSON chargés par `fetch`.
 - **HTTPS obligatoire** pour le Service Worker et WebXR : fourni par GitHub Pages (`localhost` suffit en développement).
-- **Sous-chemin du dépôt** : tous les chemins de l'application sont relatifs (`scenarios/…`, `sw.mjs`, `./` dans le manifest),
+- **Sous-chemin du dépôt** : tous les chemins de l'application sont relatifs (`src/scenarios/…`, `src/sw.mjs`, `./` dans le manifest),
   elle fonctionne donc aussi bien sous `/<depot>/` qu'à la racine.
-- **Aucune ressource externe** : Three.js est copié dans `vendor/three/`, les polices sont celles du système.
+- **Aucune ressource externe** : Three.js est copié dans `src/scripts/three/`, les polices sont celles du système.
   Après la première visite, tout vient du cache.

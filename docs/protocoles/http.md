@@ -5,9 +5,9 @@ ARP, DNS, TCP puis HTTP, exactement comme lorsqu'on tape une adresse dans un nav
 
 | | |
 | --- | --- |
-| Code | `src/sim/protocols/http.mjs` |
-| Tests | `tests/http.test.mjs` |
-| Scénario | `scenarios/http.json` |
+| Code | `src/scripts/sim/protocols/http.mjs` |
+| Tests | `src/scripts/tests/http.test.mjs` |
+| Scénario | `src/scenarios/http.json` |
 | Couche | application — transporté par TCP, port 80 ; dépend de DNS |
 | Action de scénario | `{ "action": "http", "from": "pc1", "url": "http://www.supcom.tn/" }` |
 

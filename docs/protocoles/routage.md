@@ -5,9 +5,9 @@ et le renvoie par une autre.
 
 | | |
 | --- | --- |
-| Code | `src/sim/devices/router.mjs` (et `IpNode` dans `src/sim/devices/host.mjs`) |
-| Tests | `tests/routage.test.mjs` |
-| Scénario | `scenarios/routage.json` |
+| Code | `src/scripts/sim/devices/router.mjs` (et `IpNode` dans `src/scripts/sim/devices/host.mjs`) |
+| Tests | `src/scripts/tests/routage.test.mjs` |
+| Scénario | `src/scenarios/routage.json` |
 
 ## La topologie du scénario
 

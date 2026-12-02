@@ -1,10 +1,10 @@
 # Consoles des équipements — référence des commandes
 
-> Laboratoire de Steve (S7). Code : `src/sim/cli.mjs` (interpréteur), `src/sim/config.mjs` (modifications du
-> scénario). Tests : `tests/cli.test.mjs`. Mode d'emploi du laboratoire : `laboratoire.md`.
+> Laboratoire de Steve (S7). Code : `src/scripts/sim/cli.mjs` (interpréteur), `src/scripts/sim/config.mjs` (modifications du
+> scénario). Tests : `src/scripts/tests/cli.test.mjs`. Mode d'emploi du laboratoire : `laboratoire.md`.
 
 Chaque équipement administrable a une console. Son **style** dépend du système de son modèle
-(`src/sim/catalog.mjs`, champ `os`) :
+(`src/scripts/sim/catalog.mjs`, champ `os`) :
 
 | Style | Systèmes (fictifs) | Équipements |
 | --- | --- | --- |

@@ -1,8 +1,8 @@
 # API de rendu
 
-`initRender({ container, sim })` (dans `src/render/index.mjs`) crée la scène et retourne **l'API de
+`initRender({ container, sim })` (dans `src/scripts/render/index.mjs`) crée la scène et retourne **l'API de
 rendu** : la seule chose que l'interface, la VR et l'animation des paquets ont le droit d'utiliser.
-La liste officielle est `RENDER_API` dans `src/render/api.mjs` ; `tests/render-api.test.mjs` vérifie
+La liste officielle est `RENDER_API` dans `src/scripts/render/api.mjs` ; `src/scripts/tests/render-api.test.mjs` vérifie
 que le vrai rendu et le mock la fournissent en entier.
 
 | Membre | Type | Rôle |
@@ -42,13 +42,13 @@ Un objet sélectionnable porte `userData.kind` :
 - `{ kind: 'device', id }` sur le groupe d'un équipement ;
 - `{ kind: 'packet', packet, tx }` sur le maillage d'un paquet.
 
-`pick()` (`src/ui/selection.mjs`) remonte la hiérarchie depuis l'objet touché jusqu'au premier parent
+`pick()` (`src/scripts/ui/selection.mjs`) remonte la hiérarchie depuis l'objet touché jusqu'au premier parent
 qui porte `userData.kind`. Les étiquettes et les anneaux de sélection ont un `raycast` vide : le clic les traverse.
 
 ## Mock
 
 ```js
-import { createMockRender } from './src/render/mockRender.mjs';
+import { createMockRender } from './src/scripts/render/mockRender.mjs';
 const render = createMockRender();
 render.showTopology(scenario);
 render.calls;      // [{ name: 'showTopology', args: [scenario] }]

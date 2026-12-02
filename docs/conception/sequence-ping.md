@@ -1,6 +1,6 @@
 # Diagramme de séquence du ping
 
-Scénario `scenarios/ping.json`, étape 1 : **PC1 (192.168.1.10) envoie un ping à PC2 (192.168.1.11)**,
+Scénario `src/scenarios/ping.json`, étape 1 : **PC1 (192.168.1.10) envoie un ping à PC2 (192.168.1.11)**,
 dans le même réseau, caches ARP et table MAC vides au départ.
 
 ```mermaid
@@ -67,10 +67,10 @@ Les switches SW1 et SW2, transparents pour IP, sont omis de ce second diagramme.
 
 | Message du diagramme | Code | Explication affichée (clé) |
 | --- | --- | --- |
-| choix remise directe / passerelle | `IpNode.sendIp()` — `src/sim/devices/host.mjs` | `host.direct`, `host.viaGateway` |
-| ARP Request / Reply | `resolve()`, `receive()` — `src/sim/protocols/arp.mjs` | `arp.request`, `arp.reply`, `arp.cacheUpdate` |
-| apprentissage et inondation | `Switch.receive()` — `src/sim/devices/switch.mjs` | `switch.learn`, `switch.flood.broadcast`, `switch.forward` |
-| ICMP Echo Request / Reply | `sendEcho()`, `receive()` — `src/sim/protocols/icmp.mjs` | `icmp.echoRequest`, `icmp.echoReply`, `icmp.success` |
-| relais et TTL | `Router.forward()` — `src/sim/devices/router.mjs` | `router.lookup`, `router.ttl`, `router.forward` |
+| choix remise directe / passerelle | `IpNode.sendIp()` — `src/scripts/sim/devices/host.mjs` | `host.direct`, `host.viaGateway` |
+| ARP Request / Reply | `resolve()`, `receive()` — `src/scripts/sim/protocols/arp.mjs` | `arp.request`, `arp.reply`, `arp.cacheUpdate` |
+| apprentissage et inondation | `Switch.receive()` — `src/scripts/sim/devices/switch.mjs` | `switch.learn`, `switch.flood.broadcast`, `switch.forward` |
+| ICMP Echo Request / Reply | `sendEcho()`, `receive()` — `src/scripts/sim/protocols/icmp.mjs` | `icmp.echoRequest`, `icmp.echoReply`, `icmp.success` |
+| relais et TTL | `Router.forward()` — `src/scripts/sim/devices/router.mjs` | `router.lookup`, `router.ttl`, `router.forward` |
 
-La suite exacte des messages est figée dans `tests/golden/ping.txt` et vérifiée par `tests/regression.test.mjs`.
+La suite exacte des messages est figée dans `src/scripts/tests/golden/ping.txt` et vérifiée par `src/scripts/tests/regression.test.mjs`.

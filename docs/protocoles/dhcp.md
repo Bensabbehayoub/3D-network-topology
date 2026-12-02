@@ -4,9 +4,9 @@
 
 | | |
 | --- | --- |
-| Code | `src/sim/protocols/dhcp.mjs` |
-| Tests | `tests/dhcp.test.mjs` |
-| Scénario | `scenarios/dhcp.json` |
+| Code | `src/scripts/sim/protocols/dhcp.mjs` |
+| Tests | `src/scripts/tests/dhcp.test.mjs` |
+| Scénario | `src/scenarios/dhcp.json` |
 | Couche | application — transporté par UDP, ports 67 (serveur) et 68 (client) |
 | Action de scénario | `{ "action": "dhcp", "from": "pc1" }` |
 
