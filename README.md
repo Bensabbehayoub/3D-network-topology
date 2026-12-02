@@ -93,6 +93,10 @@ message par message, on inspecte chaque paquet, puis on casse le réseau et on l
 | **Survol de la salle (scénario Débit)** | **Mode classique (scénario Pare-feu et NAT)** |
 | ![Survol](docs/captures/labo-survol.jpg) | ![Mode classique](docs/captures/mode-classique.jpg) |
 
+| Diagnostic : un réseau mal configuré, la cause et la correction en un clic | Débit : trois envois en même temps, lien chargé à 92 %, ports du switch en direct | Éditeur : réglages d'un PC (modèle, adresse, passerelle, rôles, câbles) |
+| --- | --- | --- |
+| ![Diagnostic](docs/captures/diagnostic.jpg) | ![Débit](docs/captures/debit-charge.jpg) | ![Éditeur](docs/captures/editeur.jpg) |
+
 ## Sous le capot
 
 | | |
