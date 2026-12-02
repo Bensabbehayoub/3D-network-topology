@@ -3,7 +3,9 @@
 Comprendre les protocoles réseau en regardant leurs messages circuler dans une topologie 3D interactive.
 Application pédagogique pour les étudiants du cycle ingénieur — projet WebXR & Spatial Computing, SUP'COM, département SIA.
 
-**▶ Ouvrir l'application : [bensabbehayoub.github.io/3D-network-topology](https://bensabbehayoub.github.io/3D-network-topology/)**
+**▶ Ouvrir l'application : [3d-network-topology-phi.vercel.app](https://3d-network-topology-phi.vercel.app/)** (production, Vercel)
+
+Copie sur GitHub Pages : [bensabbehayoub.github.io/3D-network-topology](https://bensabbehayoub.github.io/3D-network-topology/)
 
 Rien à installer : un navigateur récent suffit, sur PC ou sur smartphone.
 

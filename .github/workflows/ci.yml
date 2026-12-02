@@ -70,7 +70,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.1'
-      - name: Contrôle du certificat, de TLS, de la redirection et de HSTS
+      - name: GitHub Pages — certificat, TLS, redirection et HSTS
         env:
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: node src/assets/models/tools/verify-https.mjs "$SITE_URL"
+      - name: Vercel (production) — certificat, TLS, redirection et HSTS
+        # Contrôlé même si GitHub Pages a échoué : les deux hébergements sont indépendants.
+        if: ${{ !cancelled() }}
+        env:
+          SITE_URL: https://3d-network-topology-phi.vercel.app/
         run: node src/assets/models/tools/verify-https.mjs "$SITE_URL"

@@ -45,7 +45,7 @@ flowchart LR
 | Poste du développeur | écrire, tester (`npm test`), essayer (`npm start`) | Git, Node.js ≥ 26 |
 | GitHub — dépôt | source de vérité ; `main` est protégée et toujours exécutable | Git, CODEOWNERS |
 | GitHub Actions | tests à chaque push ; déploiement automatique de `main` | `.github/workflows/ci.yml` |
-| Vercel | hébergement de production en HTTPS, sous `https://<projet>.vercel.app/` ; aperçu de chaque pull request | `vercel.json`, `npm run build` |
+| Vercel | hébergement de production en HTTPS, sous `https://3d-network-topology-phi.vercel.app/` ; aperçu de chaque pull request | `vercel.json`, `npm run build` |
 | GitHub Pages | copie publique en HTTPS, sous `https://<compte>.github.io/<depot>/` | aucun serveur applicatif |
 | Navigateur | exécute toute l'application | modules ES, WebGPU (obligatoire), WebXR, Service Worker |
 | Casque ou émulateur | affichage immersif | WebXR `immersive-vr` |
