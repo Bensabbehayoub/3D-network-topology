@@ -55,7 +55,7 @@ Ouvrir `src/index.html` par un double-clic ne fonctionne pas (les modules JavaSc
 | [Manuel utilisateur](docs/manuel.md) | navigation, ping, inspection, installation, VR, dépannage |
 | [Cahier conceptuel](docs/cahier-conceptuel.md) | besoins et diagrammes : cas d'utilisation, séquence du ping, classes, déploiement |
 | [Architecture](docs/architecture.md) | organisation du code et choix techniques |
-| [Lancement et déploiement](docs/lancement-deploiement.md) | serveur local, GitHub Pages, publication d'une version |
+| [Lancement et déploiement](docs/lancement-deploiement.md) | serveur local, production sur Vercel, GitHub Pages, publication d'une version |
 | [Simulation](docs/simulation.md) · [Rendu 3D](docs/rendu-3d.md) | fonctionnement détaillé des deux moteurs |
 | [Contrats communs](docs/contrats.md) · [Format des scénarios](docs/format-scenario.md) · [API de rendu](docs/api-rendu.md) | interfaces entre les parties |
 | [Protocoles](docs/protocoles/) | une page par protocole, avec ses simplifications pédagogiques |
@@ -66,7 +66,7 @@ Ouvrir `src/index.html` par un double-clic ne fonctionne pas (les modules JavaSc
 ## Organisation du dépôt
 
 ```
-src/                        racine du site (servie par npm start, publiée sur GitHub Pages)
+src/                        racine du site (servie par npm start ; npm run build en tire dist/, publié)
 ├── index.html              page
 ├── manifest.json, sw.mjs   PWA
 ├── styles/styles.css       style
@@ -86,6 +86,7 @@ src/                        racine du site (servie par npm start, publiée sur G
     └── tests/              tests automatiques (non publiés)
 docs/                       documentation
 package.json, LICENSE       scripts npm, licence
+vercel.json                 configuration du déploiement Vercel
 ```
 
 ## Ajouter un scénario

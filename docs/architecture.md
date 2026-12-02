@@ -81,9 +81,10 @@ En pause, l'étape 2 ne fait rien : les paquets restent figés, mais la caméra 
 
 ## Organisation du dépôt
 
-`src/` est la **racine du site** : `npm start` sert ce dossier, et la CI publie son contenu sur GitHub Pages, sans
-`src/scripts/tests/` ni `src/assets/models/tools/`. Hors de `src/`, il ne reste que ce qui concerne le dépôt
-(`package.json`, `LICENSE`, `README.md`, `ATTRIBUTION.md`, `docs/`, `.github/`).
+`src/` est la **racine du site** : `npm start` sert ce dossier, et `npm run build` en tire `dist/`, sans
+`src/scripts/tests/` ni `src/assets/models/tools/`, que publient Vercel (production) et GitHub Pages. Hors de `src/`,
+il ne reste que ce qui concerne le dépôt (`package.json`, `vercel.json`, `LICENSE`, `README.md`, `ATTRIBUTION.md`,
+`docs/`, `.github/`).
 
 | Chemin | Contenu | Propriétaire |
 | --- | --- | --- |

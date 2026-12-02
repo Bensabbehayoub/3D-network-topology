@@ -9,5 +9,8 @@ Thumbs.db
 # Généré dans src/ par src/assets/models/tools/generate-precache.mjs (lancé par « npm start » et par la CI)
 precache-manifest.mjs
 
-# Dossier assemblé par la CI pour GitHub Pages
-_site/
+# Site construit par « npm run build » (Vercel, GitHub Pages, releases)
+dist/
+
+# Liaison locale avec Vercel (CLI)
+.vercel/

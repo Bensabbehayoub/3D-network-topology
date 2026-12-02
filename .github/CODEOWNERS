@@ -43,6 +43,7 @@
 /src/manifest.json                           @Bensabbehayoub
 /src/sw.mjs                                  @Bensabbehayoub
 /package.json                                @Bensabbehayoub
+/vercel.json                                 @Bensabbehayoub
 /.github/                                    @Bensabbehayoub
 /src/assets/models/tools/                    @Bensabbehayoub
 /src/scripts/xr/                             @Bensabbehayoub
@@ -58,6 +59,7 @@
 /src/scenarios/ping.json                     @Bensabbehayoub
 /src/scripts/tests/switch.test.mjs           @Bensabbehayoub
 /src/scripts/tests/precache.test.mjs         @Bensabbehayoub
+/src/scripts/tests/build-site.test.mjs       @Bensabbehayoub
 /src/assets/models/tools/make-models.mjs     @zyyyyyyyyyyz
 
 # --- Protocoles : code, scénario, tests et documentation vont ensemble
