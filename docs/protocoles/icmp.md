@@ -5,9 +5,9 @@ les routeurs et les hôtes s'en servent pour signaler une erreur à l'émetteur 
 
 | | |
 | --- | --- |
-| Code | `src/sim/protocols/icmp.mjs` |
-| Tests | `tests/icmp.test.mjs` |
-| Scénarios | `scenarios/ping.json`, `scenarios/routage.json` |
+| Code | `src/scripts/sim/protocols/icmp.mjs` |
+| Tests | `src/scripts/tests/icmp.test.mjs` |
+| Scénarios | `src/scenarios/ping.json`, `src/scenarios/routage.json` |
 | Couche | réseau — dépend d'ARP |
 | Action de scénario | `{ "action": "ping", "from": "pc1", "to": "pc2", "count": 1, "ttl": 64 }` |
 

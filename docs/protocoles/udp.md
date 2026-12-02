@@ -5,9 +5,9 @@ d'accusé de réception. Le numéro de port désigne l'application destinataire.
 
 | | |
 | --- | --- |
-| Code | `src/sim/protocols/udp.mjs` |
-| Tests | `tests/udp.test.mjs` |
-| Scénario | `scenarios/udp.json` |
+| Code | `src/scripts/sim/protocols/udp.mjs` |
+| Tests | `src/scripts/tests/udp.test.mjs` |
+| Scénario | `src/scenarios/udp.json` |
 | Couche | transport — dépend d'ARP et d'ICMP |
 | Action de scénario | `{ "action": "udp", "from": "pc1", "to": "srv1", "port": 5005, "data": "temperature=21" }` |
 

@@ -20,4 +20,4 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Three.js (vendor/three/) est distribué sous sa propre licence MIT : voir vendor/three/LICENSE.
+Three.js (src/scripts/three/) est distribué sous sa propre licence MIT : voir src/scripts/three/LICENSE.

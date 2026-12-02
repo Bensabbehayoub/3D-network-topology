@@ -97,11 +97,11 @@ a permis de développer l'interface, la scène et la VR sans conflit.
 
 | Concept | Utilisation |
 | --- | --- |
-| WebGPU | tout le rendu, à l'écran et en VR, par `WebGPURenderer` en WebGPU seulement (`src/render/scene.mjs`, `src/xr/gpuBridge.mjs`) |
-| Session XR | entrée et sortie du mode `immersive-vr` (`src/xr/session.mjs`) |
+| WebGPU | tout le rendu, à l'écran et en VR, par `WebGPURenderer` en WebGPU seulement (`src/scripts/render/scene.mjs`, `src/scripts/xr/gpuBridge.mjs`) |
+| Session XR | entrée et sortie du mode `immersive-vr` (`src/scripts/xr/session.mjs`) |
 | Raycasting | sélection d'un équipement ou d'un paquet, à la souris, au doigt ou à la manette (`pick()`) |
-| Évènements discrets | simulation déterministe, indépendante des images affichées (`src/sim/engine.mjs`) |
-| JSON | description des topologies et des scénarios (`scenarios/`) |
+| Évènements discrets | simulation déterministe, indépendante des images affichées (`src/scripts/sim/engine.mjs`) |
+| JSON | description des topologies et des scénarios (`src/scenarios/`) |
 | PWA | manifest pour l'installation, Service Worker pour le cache |
 | Hit testing (option) | non réalisé |
 

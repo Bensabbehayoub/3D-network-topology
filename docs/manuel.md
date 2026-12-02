@@ -117,7 +117,7 @@ Cliquez sur un équipement pour voir ses adresses et ses tables, qui se rempliss
    - le message **DHCP**, **DNS** ou **HTTP**, et les données ;
    - en bas, les **octets de la trame** en hexadécimal.
    Les longueurs et les sommes de contrôle sont calculées sur la trame reconstruite octet par octet, comme sur un vrai
-   réseau (`src/sim/wire.mjs`).
+   réseau (`src/scripts/sim/wire.mjs`).
 
 À essayer : dans le scénario Routage, inspectez le même ping avant et après un routeur. Les adresses IP n'ont pas
 changé, les adresses MAC si, et le TTL a perdu 1.

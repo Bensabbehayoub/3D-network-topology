@@ -1,7 +1,7 @@
 # La VR avec WebGPU
 
-> Application 100 % WebGPU, VR comprise : aucun rendu WebGL. Code : `src/xr/gpuBridge.mjs`,
-> `src/xr/session.mjs`, `src/xr/controllers.mjs`, `src/xr/vrInfoPanel.mjs`.
+> Application 100 % WebGPU, VR comprise : aucun rendu WebGL. Code : `src/scripts/xr/gpuBridge.mjs`,
+> `src/scripts/xr/session.mjs`, `src/scripts/xr/controllers.mjs`, `src/scripts/xr/vrInfoPanel.mjs`.
 
 ## Le problème
 

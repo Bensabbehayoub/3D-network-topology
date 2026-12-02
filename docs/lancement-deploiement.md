@@ -13,10 +13,10 @@ npm start
 Puis ouvrir **http://localhost:8080** dans Chrome. `Ctrl+C` arrête le serveur. Autre port : `PORT=3000 npm start`
 (PowerShell : `$env:PORT=3000; npm start`).
 
-`npm start` fait deux choses : il génère `precache-manifest.mjs` (la liste des fichiers à mettre en cache), puis lance
-`tools/serve.mjs`, un petit serveur de fichiers statiques.
+`npm start` fait deux choses : il génère `src/precache-manifest.mjs` (la liste des fichiers à mettre en cache), puis lance
+`src/assets/models/tools/serve.mjs`, un petit serveur de fichiers statiques qui sert le dossier `src/`, racine du site.
 
-> **Pourquoi un serveur ?** Ouvrir `index.html` par un double-clic (`file://…`) ne fonctionne pas : le navigateur
+> **Pourquoi un serveur ?** Ouvrir `src/index.html` par un double-clic (`file://…`) ne fonctionne pas : le navigateur
 > refuse de charger les modules JavaScript et les scénarios JSON depuis le disque. `localhost` est en revanche un
 > « contexte sécurisé » : le Service Worker et WebXR y fonctionnent sans HTTPS.
 
@@ -26,10 +26,10 @@ Puis ouvrir **http://localhost:8080** dans Chrome. `Ctrl+C` arrête le serveur. 
 | --- | --- |
 | `npm start` | serveur local sur le port 8080 |
 | `npm test` | tous les tests automatiques (`node --test`) |
-| `node --test tests/tcp.test.mjs` | un seul fichier de tests |
-| `npm run precache` | régénère `precache-manifest.mjs` |
-| `npm run models` | régénère les modèles GLB de `assets/models/` |
-| `npm run icons` | régénère les icônes PNG de `assets/icons/` |
+| `node --test src/scripts/tests/tcp.test.mjs` | un seul fichier de tests |
+| `npm run precache` | régénère `src/precache-manifest.mjs` |
+| `npm run models` | régénère les modèles GLB de `src/assets/models/` |
+| `npm run icons` | régénère les icônes PNG de `src/assets/icons/` |
 
 ### En développement, attention au cache
 
@@ -73,8 +73,9 @@ Après le premier déploiement, l'adresse du site s'affiche dans **Settings → 
 
 ### Ce qui est publié
 
-Seulement ce dont le navigateur a besoin : `index.html`, `styles.css`, `main.mjs`, `simulation.mjs`, `manifest.json`,
-`sw.mjs`, `precache-manifest.mjs`, `src/`, `scenarios/`, `assets/`, `vendor/`. Les tests, la documentation et les outils restent dans le dépôt.
+Le dossier `src/`, racine du site, avec `precache-manifest.mjs` généré par la CI. Deux de ses sous-dossiers sont
+retirés car le navigateur n'en a pas besoin : `src/scripts/tests/` et `src/assets/models/tools/`. La documentation
+reste dans le dépôt.
 
 ### Vérifier un déploiement
 
@@ -87,7 +88,7 @@ Seulement ce dont le navigateur a besoin : `index.html`, `styles.css`, `main.mjs
 ### Vérification HTTPS automatique
 
 Après chaque déploiement, et **chaque lundi** (planification de `ci.yml`), le travail « Vérification HTTPS / TLS »
-lance `node tools/verify-https.mjs https://<compte>.github.io/<dépôt>/`. Il contrôle :
+lance `node src/assets/models/tools/verify-https.mjs https://<compte>.github.io/<dépôt>/`. Il contrôle :
 
 | Contrôle | Bloquant si… |
 | --- | --- |
@@ -99,7 +100,7 @@ lance `node tools/verify-https.mjs https://<compte>.github.io/<dépôt>/`. Il co
 | redirection HTTP → HTTPS, en-tête HSTS | (avertissements seulement) |
 
 Le résultat s'affiche en tableau dans la page de l'exécution GitHub Actions. On peut lancer la même commande sur son
-poste. Les jugements sont testés sans réseau (`tests/verify-https.test.mjs`).
+poste. Les jugements sont testés sans réseau (`src/scripts/tests/verify-https.test.mjs`).
 
 ### Mise à jour chez les utilisateurs
 

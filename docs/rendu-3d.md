@@ -1,6 +1,6 @@
 # Le rendu 3D
 
-Le rendu (`src/render/`) dessine la topologie et les paquets avec Three.js r187. Il ne contient aucune logique
+Le rendu (`src/scripts/render/`) dessine la topologie et les paquets avec Three.js r187. Il ne contient aucune logique
 réseau : il affiche ce que la simulation publie sur le bus. Son interface publique est décrite dans [api-rendu.md](api-rendu.md).
 
 ## Modules
@@ -34,7 +34,7 @@ réseau : il affiche ce que la simulation publie sur le bus. Son interface publi
 ## Le moteur : 100 % WebGPU
 
 `scene.mjs` vérifie d'abord que WebGPU est utilisable (`requireWebGPU()`, `webgpu.mjs`), crée un `THREE.WebGPURenderer`
-et attend son initialisation (`await renderer.init()`), d'où le `await initRender()` de `main.mjs`.
+et attend son initialisation (`await renderer.init()`), d'où le `await initRender()` de `src/scripts/main.mjs`.
 
 | Situation | Résultat | Dans la scène |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ Les raisons de ce choix sont dans [choix-moteur-rendu.md](choix-moteur-rendu.md)
 
 ## Mode classique et laboratoire
 
-L'application s'ouvre **dans le laboratoire** (`lab.enter()` dès le premier scénario chargé, `src/ui/labHud.mjs`) ;
+L'application s'ouvre **dans le laboratoire** (`lab.enter()` dès le premier scénario chargé, `src/scripts/ui/labHud.mjs`) ;
 le **mode classique** — la topologie seule sur son socle, vue d'ensemble de qui est relié à qui — s'ouvre à la
 demande : bouton « Mode classique / Retour au labo » ou touche **L**, ou `?classique` dans l'adresse.
 
@@ -111,7 +111,7 @@ Le réglage se choisit dans la liste **Qualité** de la barre de commandes ; il 
 
 ## Modèles 3D
 
-Chaque équipement est **construit dans le code** d'après sa fiche du catalogue (`src/sim/catalog.mjs`) : deux modèles
+Chaque équipement est **construit dans le code** d'après sa fiche du catalogue (`src/scripts/sim/catalog.mjs`) : deux modèles
 d'un même type ne se ressemblent donc pas (un switch 8 ports de bureau n'est pas un switch 24 ports de baie). Aucun
 fichier à télécharger, aucune licence tierce. `deviceLayout.mjs` calcule la disposition (données pures, testées) ;
 `deviceModels.mjs` en fait la 3D.
@@ -147,8 +147,8 @@ L'activité suit l'horloge simulée : en pause, les voyants se figent ; en pas �
 Lors d'une diffusion ARP, on voit le switch inonder ses ports.
 
 **Modèles de secours.** Si un modèle ne peut pas être construit, la fabrique prend le modèle GLB simplifié de
-`assets/models/` (`pc.glb`, `server.glb`, `switch.glb`, `router.glb`, `firewall.glb`, générés par
-`tools/make-models.mjs`), puis à défaut la forme simple de `shapes.mjs`.
+`src/assets/models/` (`pc.glb`, `server.glb`, `switch.glb`, `router.glb`, `firewall.glb`, générés par
+`src/assets/models/tools/make-models.mjs`), puis à défaut la forme simple de `shapes.mjs`.
 
 ## Câbles
 
@@ -228,7 +228,7 @@ Un paquet est une **carte-message** : tout ce qu'il faut savoir y est écrit, sa
 - le **point lumineux** (et son halo) glisse sur le câble et montre la position exacte du paquet ; une **tige** le relie à
   la carte ;
 - le liseré, le point et la traînée ont la **couleur du protocole**, un simple repère en plus, expliqué par la légende
-  vivante de l'interface (`src/ui/packetLegend.mjs`), qui n'affiche que les protocoles du scénario.
+  vivante de l'interface (`src/scripts/ui/packetLegend.mjs`), qui n'affiche que les protocoles du scénario.
 
 | Protocole | Couleur | | Protocole | Couleur |
 | --- | --- | --- | --- | --- |

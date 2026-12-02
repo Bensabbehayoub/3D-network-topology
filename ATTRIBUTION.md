@@ -11,10 +11,10 @@ même pull request que toute ressource, bibliothèque ou aide extérieure ajout�
 
 | Élément | Origine | Licence | Utilisation |
 |---|---|---|---|
-| Three.js r187 (`vendor/three/`) | paquet npm `three@0.187.0`, fichiers de `build/` et `examples/jsm/` copiés tels quels, sauf l'extension `.js` → `.mjs` (format du projet) et, en conséquence, les chemins de leurs `import` relatifs | MIT (`vendor/three/LICENSE`) | rendu 3D WebGPU (le moteur WebGL inclus dans le fichier n'est jamais utilisé), OrbitControls, chargeur GLTF |
+| Three.js r187 (`src/scripts/three/`) | paquet npm `three@0.187.0`, fichiers de `build/` et `examples/jsm/` copiés tels quels, sauf l'extension `.js` → `.mjs` (format du projet) et, en conséquence, les chemins de leurs `import` relatifs | MIT (`src/scripts/three/LICENSE`) | rendu 3D WebGPU (le moteur WebGL inclus dans le fichier n'est jamais utilisé), OrbitControls, chargeur GLTF |
 
-Aucune autre bibliothèque n'est chargée par le navigateur. Les outils (`tools/*.mjs`) et les
-tests (`tests/*.test.mjs`) n'utilisent que Node.js (≥ 26) et son lanceur de tests intégré.
+Aucune autre bibliothèque n'est chargée par le navigateur. Les outils (`src/assets/models/tools/*.mjs`) et les
+tests (`src/scripts/tests/*.test.mjs`) n'utilisent que Node.js (≥ 26) et son lanceur de tests intégré.
 
 Pour les essais en VR sans casque, l'équipe utilise l'extension **Immersive Web Emulator**
 (Meta, licence MIT) dans Chrome, ou sa bibliothèque **IWER** dans les tests automatisés ;
@@ -24,9 +24,9 @@ aucun de ces deux outils n'est livré avec l'application.
 
 | Élément | Origine |
 |---|---|
-| `assets/models/*.glb` (PC, serveur, switch, routeur) | **générés par le script** `tools/make-models.mjs` (formes simples, matériaux sans texture) |
-| `assets/icons/*` | **dessinés par le script** `tools/make-icons.mjs` et à la main (`favicon.svg`) |
-| Câbles, paquets, étiquettes, panneaux VR, sol | dessinés par le code (`src/render/`, `src/xr/`) avec les primitives de Three.js |
+| `src/assets/models/*.glb` (PC, serveur, switch, routeur) | **générés par le script** `src/assets/models/tools/make-models.mjs` (formes simples, matériaux sans texture) |
+| `src/assets/icons/*` | **dessinés par le script** `src/assets/models/tools/make-icons.mjs` et à la main (`favicon.svg`) |
+| Câbles, paquets, étiquettes, panneaux VR, sol | dessinés par le code (`src/scripts/render/`, `src/scripts/xr/`) avec les primitives de Three.js |
 | Maquette d'interface (`docs/conception/maquette.svg`) | dessinée par l'équipe |
 
 Aucun modèle, texture, image, police ou son externe n'est utilisé ; le texte s'affiche avec
@@ -36,11 +36,11 @@ les polices du système.
 
 | Élément | Origine |
 |---|---|
-| Catalogue des équipements et câbles (`src/sim/catalog.mjs`) | modèles **génériques et fictifs** (« CX-24G », « RX-2G »…). Les vitesses sont les vitesses Ethernet normalisées ; les caractéristiques (capacité de commutation, débit de transfert) sont **calculées** à partir des ports, pas recopiées d'une fiche constructeur. Aucune marque. |
+| Catalogue des équipements et câbles (`src/scripts/sim/catalog.mjs`) | modèles **génériques et fictifs** (« CX-24G », « RX-2G »…). Les vitesses sont les vitesses Ethernet normalisées ; les caractéristiques (capacité de commutation, débit de transfert) sont **calculées** à partir des ports, pas recopiées d'une fiche constructeur. Aucune marque. |
 | Portées et vitesses des câbles (Cat 5 à Cat 6a, fibre OM3) | valeurs usuelles des normes TIA/ISO (100 m en cuivre, 10 Gb/s sur 55 m en Cat 6, 300 m en OM3) |
 | Adresses MAC des scénarios | adresses « administrées localement » (préfixe `02:`), d'aucun constructeur |
 | Adresses IP | plages privées (RFC 1918) et réseau de documentation IPv6 `2001:db8::/32` (RFC 3849) |
-| Scénarios (`scenarios/*.json`) et textes pédagogiques | écrits par l'équipe |
+| Scénarios (`src/scenarios/*.json`) et textes pédagogiques | écrits par l'équipe |
 
 ## 4. Aide extérieure
 

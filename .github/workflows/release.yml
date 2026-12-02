@@ -21,11 +21,12 @@ jobs:
         with:
           node-version: '26.13.1'
       - run: npm test
-      - run: node tools/generate-precache.mjs
+      - run: node src/assets/models/tools/generate-precache.mjs
       - name: Archive du site
         run: |
-          mkdir _site
-          cp -r index.html styles.css main.mjs simulation.mjs manifest.json sw.mjs precache-manifest.mjs src scenarios assets vendor _site/
+          # src/ est la racine du site ; les tests et les outils de développement n'en font pas partie.
+          cp -r src _site
+          rm -rf _site/scripts/tests _site/assets/models/tools
           cd _site && zip -r ../3d-network-topology-${{ github.ref_name }}.zip .
       - name: Créer la release
         env:

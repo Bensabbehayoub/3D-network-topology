@@ -1,8 +1,8 @@
 # Éditeur de topologie
 
-> Demande du superviseur (S7). Code : `src/sim/builder.mjs` (opérations pures),
-> `src/ui/editorPanel.mjs` (onglet Construire), `src/render/dragControls.mjs` (glisser).
-> Tests : `tests/builder.test.mjs`.
+> Demande du superviseur (S7). Code : `src/scripts/sim/builder.mjs` (opérations pures),
+> `src/scripts/ui/editorPanel.mjs` (onglet Construire), `src/scripts/render/dragControls.mjs` (glisser).
+> Tests : `src/scripts/tests/builder.test.mjs`.
 
 ![L'éditeur : réseau construit, réglages de PC1](captures/editeur.jpg)
 
@@ -31,7 +31,7 @@ L'onglet Diagnostic suit le brouillon en permanence ; ses corrections s'ajoutent
 l'historique de l'éditeur.
 
 Dans le **laboratoire**, les gestes à la main (poser un meuble, installer un équipement, brancher ou débrancher un
-câble, déplacer : `src/ui/labBuild.mjs`, voir `docs/laboratoire.md`) sont des modifications du même brouillon : le
+câble, déplacer : `src/scripts/ui/labBuild.mjs`, voir `docs/laboratoire.md`) sont des modifications du même brouillon : le
 premier geste ouvre l'éditeur (le réseau d'origine reste dans l'historique, le geste est donc annulable), les suivants
 s'y ajoutent. Le plan de la salle voyage dans le brouillon (champ `lab`).
 
