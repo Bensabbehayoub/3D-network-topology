@@ -1,6 +1,6 @@
 {
   "name": "3d-network-topology",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Visualisation 3D pédagogique des protocoles réseau (Three.js, WebXR, PWA) — SUP'COM",
   "private": true,
   "type": "module",
