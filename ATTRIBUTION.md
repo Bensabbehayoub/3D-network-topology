@@ -286,7 +286,7 @@ coup : « dis moi si le push a ete réaliser avec succes » (vérification du pu
 
     Résultat (prompts 21 à 23) : fusion de la PR #16, suppression de la branche, rapport des changements.
 
-### 5.4 PR #20 à #27 et releases `v1.0.0`, `v1.1.0` (2 décembre 2026, Claude Opus 5.5)
+### 5.4 PR #20 à #32 et releases `v1.0.0`, `v1.1.0` (2 décembre 2026, Claude Opus 5.5)
 
 Claude Code utilisé dans l'extension VS Code.
 
@@ -374,3 +374,26 @@ Claude Code utilisé dans l'extension VS Code.
 
     Résultat : sections 5.1 à 5.3, à partir de l'historique de la session Claude Code du 4 au 13 novembre 2026 ; les
     PR #2 à #8, #10 à #14 et #17 à #19 ont été faites par les autres membres de l'équipe.
+25. > oui, ajuste la formulation du point 4, mais ce que je veux dire c que à partir de la pr 15, nous avans pas respecté la distribution initiale et on a travailler ensemble sur le développement de toutes les parties de  l'application
+
+    Résultat : point 4 reformulé (répartition initiale jusqu'à la PR #14, travail commun sur toutes les parties à
+    partir de la PR #15) ; sections 4 et 5 publiées ensemble (PR #28).
+26. > il manque dans le repo dans "about", la description et les topics. fournit les
+
+    Résultat : description et topics proposés pour la section « About » du dépôt (réglage GitHub, sans pull request).
+27. > oui, corrige le fichier LICENSE
+
+    Résultat : `LICENSE` réduit au texte MIT standard, reconnu par GitHub (PR #29).
+28. > améliorer le readme pour mettre notre projet plus en valeur
+
+    Résultat : README réécrit (accroche, badges, chiffres, fonctionnalités, partie technique) (PR #30).
+29. > le demo existe encore ?
+
+    Résultat : vérification de la démonstration (GIF et vidéo), toujours en place et en WebGPU.
+30. > refaire les captures de l'éditeur, du diagnostic et du débit
+
+    Résultat : trois captures refaites en WebGPU dans Chrome sans écran, piloté par un script de Claude Code, et
+    ajoutées au README (PR #31).
+31. > on met à jour le fichier ATTRIBUTION.md avec les nouveaux prompts des PR
+
+    Résultat : prompts 25 à 31 ajoutés à cette section (PR #32).
