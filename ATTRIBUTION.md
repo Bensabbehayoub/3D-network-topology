@@ -14,7 +14,7 @@ même pull request que toute ressource, bibliothèque ou aide extérieure ajout�
 | Three.js r187 (`vendor/three/`) | paquet npm `three@0.187.0`, fichiers de `build/` et `examples/jsm/` copiés tels quels, sauf l'extension `.js` → `.mjs` (format du projet) et, en conséquence, les chemins de leurs `import` relatifs | MIT (`vendor/three/LICENSE`) | rendu 3D WebGPU (le moteur WebGL inclus dans le fichier n'est jamais utilisé), OrbitControls, chargeur GLTF |
 
 Aucune autre bibliothèque n'est chargée par le navigateur. Les outils (`tools/*.mjs`) et les
-tests (`tests/*.test.mjs`) n'utilisent que Node.js (≥ 20) et son lanceur de tests intégré.
+tests (`tests/*.test.mjs`) n'utilisent que Node.js (≥ 26) et son lanceur de tests intégré.
 
 Pour les essais en VR sans casque, l'équipe utilise l'extension **Immersive Web Emulator**
 (Meta, licence MIT) dans Chrome, ou sa bibliothèque **IWER** dans les tests automatisés ;

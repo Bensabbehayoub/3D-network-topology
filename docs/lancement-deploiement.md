@@ -2,7 +2,7 @@
 
 ## 1. Lancer l'application sur son poste
 
-Prérequis : [Git](https://git-scm.com) et [Node.js](https://nodejs.org) 20 ou plus récent. Il n'y a **aucune dépendance à installer** (pas de `npm install`).
+Prérequis : [Git](https://git-scm.com) et [Node.js](https://nodejs.org) 26 ou plus récent. Il n'y a **aucune dépendance à installer** (pas de `npm install`).
 
 ```bash
 git clone https://github.com/<compte>/<depot>.git
