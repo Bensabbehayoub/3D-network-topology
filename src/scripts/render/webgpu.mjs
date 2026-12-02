@@ -2,10 +2,10 @@
 //
 // requireWebGPU() vérifie, avant de créer le moteur de rendu, que le navigateur connaît WebGPU
 // et fournit une carte graphique (« adaptateur »). Sinon, WebGPUUnavailableError indique
-// pourquoi ('absent', 'adapter' ou 'init'), et src/scripts/render/index.mjs affiche un message qui dit
+// pourquoi ('absent', 'adapter' ou 'init'), et src/scripts/render/index-render.mjs affiche un message qui dit
 // quels navigateurs conviennent. Module pur (sans Three.js) : testé dans src/scripts/tests/webgpu.test.mjs.
 
-/** WebGPU indisponible : la scène ne peut pas s'afficher (message dans src/scripts/render/index.mjs). */
+/** WebGPU indisponible : la scène ne peut pas s'afficher (message dans src/scripts/render/index-render.mjs). */
 export class WebGPUUnavailableError extends Error {
   /** @param {'absent'|'adapter'|'init'} reason */
   constructor(reason, detail = '') {

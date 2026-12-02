@@ -7,7 +7,7 @@ réseau : il affiche ce que la simulation publie sur le bus. Son interface publi
 
 | Fichier | Rôle |
 | --- | --- |
-| `index.mjs` | `initRender()` : assemble la scène, affiche une topologie, fournit l'API de rendu |
+| `index-render.mjs` | `initRender()` : assemble la scène, affiche une topologie, fournit l'API de rendu |
 | `scene.mjs` | moteur `WebGPURenderer` (100 % WebGPU, sans secours WebGL), caméra, éclairage et ombres, niveaux de qualité, grille, navigation (OrbitControls), cadrage |
 | `webgpu.mjs` | vérification que WebGPU est utilisable avant de créer le moteur (`requireWebGPU`, `WebGPUUnavailableError`) : données pures, testées |
 | `environment.mjs` | panorama lumineux HDR calculé (ambiances « studio » et « lab ») : données pures, testées |
@@ -95,7 +95,7 @@ HDR : une dalle LED vaut plusieurs fois un mur. Deux ambiances : `studio` pour l
 lumière et un liseré à l'horizon) et `lab` pour la salle (plafond à dalles, murs gris clair avec leur bandeau bleu).
 Le laboratoire passe de l'une à l'autre en entrant et en sortant (`setAmbience`).
 
-**Ombres portées figées.** La carte d'ombre n'est pas recalculée à chaque image : `index.mjs` calcule à chaque image
+**Ombres portées figées.** La carte d'ombre n'est pas recalculée à chaque image : `index-render.mjs` calcule à chaque image
 une empreinte de la scène (position du groupe `world`, des équipements, de la salle) et ne recadre la lumière que
 si elle change : topologie, glisser-déposer, entrée dans le labo, VR, téléportation. Par sécurité, la carte est aussi
 recalculée toutes les 500 ms, car WebGPU prépare ses programmes de dessin en arrière-plan, parfois pendant plusieurs
@@ -269,11 +269,11 @@ vise pas directement : les visées de la VR et du laboratoire n'ont pas de camé
 | paquets : un point, une tige et deux étiquettes par paquet ; géométries et matériaux partagés ; traînée seulement en qualité haute | `packetAnimator.mjs` |
 | câbles retracés seulement quand un équipement bouge ; lueur = un tube par câble ; charge recalculée toutes les 150 ms | `links.mjs`, `linkLoad.mjs` |
 | densité de pixels plafonnée (1,5 en qualité basse, 2 en haute) | `scene.mjs`, `quality.mjs` |
-| ombres portées seulement en qualité haute, carte recalculée quand la scène bouge (et toutes les 500 ms) | `scene.mjs`, `index.mjs` |
+| ombres portées seulement en qualité haute, carte recalculée quand la scène bouge (et toutes les 500 ms) | `scene.mjs`, `index-render.mjs` |
 | ombres de contact : un plan et une texture partagés | `contactShadow.mjs` |
-| nombre de paquets affichés plafonné (16 sur écran tactile, 48 ailleurs) | `index.mjs` (`maxPackets`) |
+| nombre de paquets affichés plafonné (16 sur écran tactile, 48 ailleurs) | `index-render.mjs` (`maxPackets`) |
 | étiquettes = une texture par étiquette, redessinée seulement si le texte change | `labels.mjs` |
-| horloge de l'image bornée à 100 ms (onglet revenu d'arrière-plan) | `index.mjs` |
+| horloge de l'image bornée à 100 ms (onglet revenu d'arrière-plan) | `index-render.mjs` |
 
 ## Lisibilité en VR
 

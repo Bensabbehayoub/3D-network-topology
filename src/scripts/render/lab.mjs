@@ -85,7 +85,7 @@ function wrap(g, text, max) {
 }
 
 /**
- * @param {Object} render  API de rendu (src/scripts/render/index.mjs)
+ * @param {Object} render  API de rendu (src/scripts/render/index-render.mjs)
  * @param {Object} sim     simulation
  */
 export function createLab(render, sim) {

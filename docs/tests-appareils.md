@@ -36,7 +36,7 @@ Ce document est la **fiche de test** : la remplir sur chaque appareil, noter « 
 | --- | --- | --- | --- | --- |
 | 1 | écran étroit ou en portrait (émulation 390 × 800) | les équipements des extrémités sortaient du cadre | la caméra recule selon le rapport largeur/hauteur de la scène | `src/scripts/render/scene.mjs` (`frame`) |
 | 2 | mobile (préventif) | risque : canevas resté à l'ancienne taille après une rotation de l'écran | écoute de `orientationchange` | `src/scripts/render/scene.mjs` |
-| 3 | appareil sans WebGPU (préventif) | la scène 3D ne peut pas s'afficher (application 100 % WebGPU, sans secours WebGL) | message clair (cause, navigateurs qui conviennent) ; le reste de l'application fonctionne | `src/scripts/render/webgpu.mjs`, `src/scripts/render/index.mjs` |
+| 3 | appareil sans WebGPU (préventif) | la scène 3D ne peut pas s'afficher (application 100 % WebGPU, sans secours WebGL) | message clair (cause, navigateurs qui conviennent) ; le reste de l'application fonctionne | `src/scripts/render/webgpu.mjs`, `src/scripts/render/index-render.mjs` |
 | | | *ajouter ici les problèmes relevés sur les vrais appareils* | | |
 
 La ligne 1 a été constatée en émulation sur PC (fenêtre de 390 × 800 pixels, écran tactile simulé) ; les lignes 2 et 3

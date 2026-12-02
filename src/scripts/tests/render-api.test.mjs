@@ -31,11 +31,11 @@ test('API de rendu : le mock note les appels et simule une image', () => {
 });
 
 test('API de rendu : le vrai rendu déclare chaque fonction du contrat', () => {
-  // index.mjs a besoin d'une carte graphique : on vérifie son texte plutôt que de l'exécuter.
-  const source = readFileSync(new URL('../render/index.mjs', import.meta.url), 'utf8');
+  // index-render.mjs a besoin d'une carte graphique : on vérifie son texte plutôt que de l'exécuter.
+  const source = readFileSync(new URL('../render/index-render.mjs', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('const render = {'));
   for (const name of RENDER_API) {
-    assert.match(body, new RegExp(`\\b${name}\\b`), `« ${name} » manque dans src/scripts/render/index.mjs`);
+    assert.match(body, new RegExp(`\\b${name}\\b`), `« ${name} » manque dans src/scripts/render/index-render.mjs`);
   }
 });
 
