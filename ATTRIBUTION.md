@@ -397,3 +397,133 @@ Claude Code utilisé dans l'extension VS Code.
 31. > on met à jour le fichier ATTRIBUTION.md avec les nouveaux prompts des PR
 
     Résultat : prompts 25 à 31 ajoutés à cette section (PR #32).
+
+
+## 6. Historique des prompts:Khalil (claude code)
+
+Partie concernée : moteur de simulation, contrats communs, PC et routeur, ARP, TCP, routage
+statique, IPv6, tests du moteur, et compléments demandés par le superviseur (débit,
+diagnostic, éditeur, console, missions).
+
+
+### S1 : Fondations et contrats 
+
+1. « On fait un simulateur de réseau 3D pédagogique en JavaScript pur (modules `.mjs`, sans
+   framework, Three.js pour le rendu, tests avec `node --test`). Je suis responsable du moteur
+   de simulation. Propose-moi un format JSON de scénario : équipements (type, nom, interfaces
+   avec MAC/IP/masque, passerelle), liens `"pc1:eth0" ↔ "sw1:p1"`, étapes à jouer et textes
+   d'explication en français et en anglais. Écris aussi `docs/format-scenario.md`. »
+2. « Écris `src/sim/scenario.mjs` : une fonction `validateScenario()` qui retourne
+   `{ ok, errors }` avec le chemin de chaque erreur (MAC ou IP invalide, lien vers un
+   équipement inexistant, interface déjà utilisée…) et `fetchScenario(url)`. Utilise des
+   adresses MAC administrées localement (`02:`) et des IP RFC 1918 dans les exemples. »
+3. « Définis le contrat commun `src/sim/events.mjs` entre la simulation, le rendu 3D et
+   l'interface : la liste des sujets publiés sur le bus (`packet:send`, `packet:receive`,
+   `state:changed`…) avec leur charge utile en commentaire, la forme d'un paquet (eth, ip,
+   arp, icmp, tcp…) avec `createPacket()`/`validatePacket()`, et les fonctions que chaque
+   protocole doit fournir (patron Strategy) avec `validateProtocol()`. »
+4. « Définis les commandes de la simulation (lecture, pause, pas à pas, vitesse,
+   réinitialisation) avec le patron Command : chaque commande a `canExecute()` et
+   `execute()`, pour que les boutons HTML, le clavier et le panneau VR partagent la même
+   logique. »
+5. « Écris un faux moteur `mockEngine.mjs` qui a exactement la même interface que la vraie
+   simulation mais rejoue une requête/réponse ARP écrite à la main, pour que Ramy et Aziz
+   puissent avancer sans attendre mon moteur. »
+6. « Crée le squelette de `simulation.mjs` (façade : `createSimulation()`, `loadScenarioFromUrl`,
+   `on`, `execute`, `tick`) et les premiers tests `tests/contrats.test.mjs` qui protègent les
+   contrats (adresses, validation de scénario, commandes, mock). Ajoute `docs/contrats.md`. »
+
+### S2 : Scène 3D et moteur d'évènements 
+
+7. « Code `src/sim/engine.mjs` : un moteur à évènements discrets avec une file triée par
+   (temps simulé, id) et une horloge qui saute d'évènement en évènement, indépendante du
+   nombre d'images par seconde. Le rendu lit seulement `engine.now`. Ajoute les vitesses
+   ×0,25 à ×4 et un garde-fou contre les boucles infinies. »
+8. « Écris `src/sim/state.mjs` avec le patron State : états prêt, lecture, pause, terminé, une
+   table des transitions autorisées et des commandes disponibles par état, pour que
+   l'interface puisse griser les boutons. Branche-le sur `commands.mjs`. »
+9. « Crée le bus d'évènements `eventBus.mjs` (patron Observer) avec `on`, `once`, `off`,
+   `emit` et un abonnement `'*'`, puis les tests `engine.test.mjs` et `eventBus.test.mjs` :
+   ordre des évènements, pause qui fige le temps, pas à pas, réinitialisation. »
+10. « Écris `src/sim/network.mjs` : les classes `Device` et `Network` qui transportent une trame
+    d'un bout à l'autre d'un câble (durée `HOP_DURATION` + délai de traitement) sans rien
+    savoir des protocoles, et un paquet de test qui traverse la topologie de démo. »
+
+### S3 : ARP, ICMP et inspection 
+
+11. « Code ARP dans `src/sim/protocols/arp.mjs` selon la RFC 826 : consultation du cache,
+    requête en broadcast « Qui a x ? », réponse unicast du propriétaire, mise en cache des
+    deux côtés, échec après un délai. Chaque étape publie une explication en FR/EN.
+    Documente les simplifications pédagogiques en tête de fichier. »
+12. « Code le comportement d'un hôte (`devices/host.mjs`) : il ignore les trames qui ne sont
+    pas pour lui, décide si la destination est dans son réseau ou passe par la passerelle,
+    et laisse les protocoles s'abonner avec `device.on('eth:ARP')`, `device.on('ip:ICMP')`. »
+13. « Code un routeur simple (`devices/router.mjs`) qui relaie un paquet vers l'autre
+    interface : nouvelles adresses MAC, IP inchangées, avec une explication à chaque saut. »
+14. « Écris `tests/arp.test.mjs` : résolution réussie, cache réutilisé (aucune trame la
+    deuxième fois), cible absente, et vérifie que seul l'équipement visé répond. »
+
+### S4 : Catalogue de protocoles 
+
+15. « Code TCP dans `src/sim/protocols/tcp.mjs` (RFC 9293) : ouverture en trois temps
+    SYN → SYN,ACK → ACK, envoi de données avec ACK qui annonce le prochain octet attendu,
+    fermeture en quatre temps. Utilise des numéros de séquence initiaux fixes (1000 et 5000)
+    pour que les étudiants puissent suivre les calculs. »
+16. « Ajoute à TCP le transfert d'un fichier découpé en segments de MSS octets avec une
+    fenêtre glissante fixe, l'acquittement cumulatif, les ACK dupliqués, la retransmission
+    rapide au 3e ACK dupliqué (RFC 5681) et la retransmission sur délai. Les segments listés
+    dans `lose` du scénario se perdent une fois. »
+17. « Crée `scenarios/tcp.json` avec ses textes d'explication, `tests/tcp.test.mjs` et
+    `docs/protocoles/tcp.md`. »
+
+### S5 : VR, PWA et extensions
+
+18. « Ajoute le routage statique au routeur : table avec les réseaux directement connectés
+    et les routes du scénario (`routes: [{ network, prefix, via }]`), recherche du préfixe le
+    plus long, TTL qui diminue de 1 et paquet détruit à zéro avec un message ICMP Time
+    Exceeded vers la source. »
+19. « Crée le scénario `routage.json` avec deux routeurs, ses tests `routage.test.mjs`
+    (y compris route manquante et TTL épuisé) et `docs/protocoles/routage.md`. »
+20. « Le superviseur demande les caractéristiques des équipements et le débit. Écris
+    `catalog.mjs` avec des modèles génériques et fictifs (aucune marque) dont les
+    performances sont calculées à partir des ports, et les câbles Cat 5 à Cat 6a et fibre
+    OM3. Puis `traffic.mjs` : taille des trames, temps de sérialisation au ralenti, mesure du
+    débit et niveau de charge d'un lien. »
+21. « Écris `diagnostic.mjs` : `diagnose(scenario)` retourne des constats (quoi, pourquoi,
+    comment corriger, équipements concernés) pour les IP en double, passerelle hors réseau,
+    route manquante, câble trop long ou goulot d'étranglement, avec une correction
+    automatique `applyFix()` qui travaille sur une copie du scénario. »
+22. « Écris `builder.mjs` pour l'éditeur de topologie : des fonctions pures (ajouter/retirer
+    un équipement ou un lien, trouver une MAC, une IP ou un port libre) qui retournent une
+    copie du brouillon, avec des erreurs `BuildError` en français et en anglais. »
+
+### S6 : Stabilisation et hors ligne 
+
+23. « Écris `tests/regression.test.mjs` : chaque scénario du catalogue est joué en entier et
+    la trace exacte des messages est comparée à un fichier de référence `tests/golden/`.
+    Prévois `UPDATE_GOLDEN=1` pour régénérer les références après un changement voulu. »
+24. « Ajoute `security.mjs` (ACL, NAT statique et PAT, sécurité des ports de switch) et un
+    pare-feu à états `devices/firewall.mjs` avec des zones inside/dmz/outside et des niveaux
+    de sécurité. »
+25. « Écris `wire.mjs` qui reconstruit les octets réels de chaque trame (Ethernet, ARP, IPv4,
+    ICMP, UDP, TCP, DNS, DHCP) avec les sommes de contrôle et le CRC-32, pour l'inspecteur
+    de paquets façon Wireshark, et ses tests. »
+26. « Finalise le diagramme de classes `docs/conception/classes.md` (en Mermaid) à partir du
+    code actuel, et écris `docs/simulation.md` et `docs/protocoles/arp.md`. »
+
+### S7 : Livraison 
+
+27. « Écris `docs/architecture.md` : vue d'ensemble des modules, flux d'un paquet du scénario
+    jusqu'à l'écran, patrons utilisés (Observer, Command, State, Strategy), règles de
+    propriété des fichiers et comment ajouter un protocole. »
+28. « Extension F09 optionnelle : ajoute un IPv6 simplifié (`protocols/ipv6.mjs`) avec la
+    découverte de voisins NDP (Neighbor Solicitation vers l'adresse multicast
+    solicited-node, Neighbor Advertisement) puis le ping ICMPv6, son scénario, ses tests et
+    `docs/protocoles/ipv6.md`. »
+29. « Pour le laboratoire, ajoute une console d'équipement `cli.mjs` en styles IOS, VRP et
+    invite de commandes PC (show/display, configure, ping, tracert, arp -a…), qui s'appuie sur
+    `config.mjs` (fonctions pures de configuration) ; puis `missions.mjs` : des exercices
+    guidés vérifiés automatiquement avec des indices progressifs. »
+30. « Relis tout le dossier `src/sim/` : vérifie que `npm test` passe, que les explications
+    existent en français et en anglais, et que rien ne casse les contrats communs. »
+
