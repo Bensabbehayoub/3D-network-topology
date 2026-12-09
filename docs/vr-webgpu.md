@@ -38,6 +38,24 @@ démonstration sur un vrai casque, vérifier d'abord que son navigateur propose 
 - Panneau de droite : onglets Étape, Fiche (fiche technique et ports en direct), Diagnostic
   (avec « Corriger »).
 
+## Fonctions WebXR demandées
+
+La session demande en **facultatif** `local-floor`, `bounded-floor` et **`hand-tracking`** (`src/scripts/xr/features.mjs`) :
+un casque qui ne les fournit pas ouvre quand même la session. Aucune fonction de réalité augmentée n'est demandée
+(depth-sensing, image-tracking, hit-test, anchors, plane-detection) : elles n'ont rien à mesurer dans un laboratoire
+virtuel.
+
+Le panneau « Technologies » montre ce que l'appareil apporte aux gestes :
+
+| Ligne | Avant une session VR | Après une session VR |
+| --- | --- | --- |
+| Suivi des mains | le navigateur connaît-il l'API (`XRHand`) ? | nombre de mains vues (25 articulations chacune), ou suivi non fourni |
+| Vibration des manettes | le navigateur connaît-il l'API (`GamepadHapticActuator`) ? | les manettes vues vibrent-elles ? |
+| Dernière session VR | — | voie utilisée (directe ou pont) et fonctions accordées (`session.enabledFeatures`) |
+
+Pour mesurer un appareil : entrer une fois en VR (en posant les manettes pour tester les mains), ressortir, puis
+ouvrir le panneau d'un clic sur la pastille « WebGPU ».
+
 ## Vérification (`docs/tests-appareils.md`)
 
 Chrome sans écran, WebGPU logiciel (SwiftShader), IWER (Meta Quest 3 émulé) : entrée en VR

@@ -17,6 +17,7 @@
 // (activer WebGPU-WebXR dans les réglages expérimentaux du navigateur du casque).
 
 import * as THREE from 'three';
+import { OPTIONAL_FEATURES } from './features.mjs';
 
 /** Erreur avec un texte prêt à afficher dans les deux langues. */
 export class XRBridgeError extends Error {
@@ -26,8 +27,6 @@ export class XRBridgeError extends Error {
     this.cause = cause;
   }
 }
-
-const SESSION_FEATURES = ['local-floor', 'bounded-floor'];
 
 /**
  * Surface minimale décrivant le canevas : c'est tout ce qu'un émulateur WebXR lit dans un
@@ -101,7 +100,7 @@ export async function openVR(render, { onEnd }) {
   // 1. WebGPU relié à WebXR par le navigateur.
   if (nativeWebGPUXR()) {
     try {
-      const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['webgpu'], optionalFeatures: SESSION_FEATURES });
+      const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['webgpu'], optionalFeatures: [...OPTIONAL_FEATURES] });
       renderer.xr.setReferenceSpaceType('local-floor');
       await renderer.xr.setSession(session);
       session.addEventListener('end', () => onEnd(), { once: true });
@@ -112,7 +111,8 @@ export async function openVR(render, { onEnd }) {
   }
 
   // 2. Pont : WebGPU dessine dans le canevas, notre boucle suit la tête et les manettes.
-  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+  // Fonctions facultatives (suivi des mains compris) : absentes, la session s'ouvre quand même.
+  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: [...OPTIONAL_FEATURES] });
   let layer;
   try {
     layer = new XRWebGLLayer(session, canvasSurface(renderer.domElement));

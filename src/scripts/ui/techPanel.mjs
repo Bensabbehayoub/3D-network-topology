@@ -9,7 +9,9 @@ import { el } from './dom.mjs';
 import { onLangChange, registerStrings, t } from './i18n.mjs';
 import { toast } from './toast.mjs';
 import { isStandalone } from './install.mjs';
-import { techRows, reportText, valueText, gpuName, isHeadsetBrowser } from './techReport.mjs';
+import { REVISION } from 'three';
+import { techRows, reportText, valueText, gpuName, isRealHeadset } from './techReport.mjs';
+import { apiSupport } from '../xr/features.mjs';
 
 registerStrings({
   fr: {
@@ -30,6 +32,9 @@ registerStrings({
     'tech.row.immersive': 'Session VR immersive',
     'tech.row.binding': 'WebXR + WebGPU (XRGPUBinding)',
     'tech.row.vr': 'VR sur cet appareil',
+    'tech.row.hands': 'Suivi des mains (hand-tracking)',
+    'tech.row.haptics': 'Vibration des manettes',
+    'tech.row.session': 'Dernière session VR',
     'tech.row.offline': 'Hors ligne (Service Worker)',
     'tech.row.installed': 'Application installée',
     'tech.v.yes': 'oui',
@@ -54,6 +59,20 @@ registerStrings({
     'tech.v.vrNative': 'possible, en WebGPU directe',
     'tech.v.vrImpossible': 'impossible : il manque XRGPUBinding',
     'tech.v.vrBridge': 'possible avec l\'émulateur (pont WebGPU)',
+    'tech.v.noVr': 'sans objet : pas de casque ni d\'émulateur',
+    'tech.v.apiKnown': 'connu du navigateur : à confirmer en entrant en VR',
+    'tech.v.handsSeen': '{n} main(s) suivie(s) pendant la session VR, 25 articulations chacune',
+    'tech.v.handsGranted': 'accordé, mais aucune main vue : posez les manettes',
+    'tech.v.handsNone': 'non fourni par ce casque : les manettes servent de mains',
+    'tech.v.handsNoApi': 'non pris en charge par ce navigateur : les manettes serviront de mains',
+    'tech.v.hapticsSeen': 'oui : les manettes vibrent (retour au branchement, en butée)',
+    'tech.v.hapticsNone': 'ces manettes ne vibrent pas',
+    'tech.v.noController': 'aucune manette vue pendant la session (mains suivies)',
+    'tech.v.hapticsNoApi': 'non pris en charge par ce navigateur',
+    'tech.v.session': '{mode} · fonctions accordées : {features}',
+    'tech.v.modeNative': 'VR directe (XRGPUBinding)',
+    'tech.v.modeBridge': 'pont WebGPU (émulateur)',
+    'tech.v.featuresUnknown': 'non communiquées par le navigateur',
     'tech.v.offlineReady': 'actif, application en cache : marche sans réseau',
     'tech.v.offlineSoon': 'actif, mise en cache en cours',
     'tech.v.noServiceWorker': 'pas encore actif',
@@ -66,6 +85,8 @@ registerStrings({
     'tech.tip.binding': 'Sur un vrai casque, activez « WebXR WebGPU » dans les réglages expérimentaux de son navigateur, puis rechargez.',
     'tech.tip.reload': 'Rechargez la page une fois avec la connexion : les fichiers seront gardés en cache.',
     'tech.tip.install': 'Bouton « Installer » de la barre du haut (facultatif).',
+    'tech.tip.hands': 'Sur le casque, activez le suivi des mains dans ses réglages puis posez les manettes ; dans l\'émulateur, passez aux mains s\'il le propose.',
+    'tech.tip.enterVr': 'Entrez une fois en VR puis rouvrez ce panneau : il montrera ce que le casque fournit vraiment.',
   },
   en: {
     'tech.title': 'App technologies',
@@ -85,6 +106,9 @@ registerStrings({
     'tech.row.immersive': 'Immersive VR session',
     'tech.row.binding': 'WebXR + WebGPU (XRGPUBinding)',
     'tech.row.vr': 'VR on this device',
+    'tech.row.hands': 'Hand tracking',
+    'tech.row.haptics': 'Controller vibration',
+    'tech.row.session': 'Last VR session',
     'tech.row.offline': 'Offline (Service Worker)',
     'tech.row.installed': 'App installed',
     'tech.v.yes': 'yes',
@@ -109,6 +133,20 @@ registerStrings({
     'tech.v.vrNative': 'possible, direct WebGPU',
     'tech.v.vrImpossible': 'impossible: XRGPUBinding is missing',
     'tech.v.vrBridge': 'possible with the emulator (WebGPU bridge)',
+    'tech.v.noVr': 'not applicable: no headset or emulator',
+    'tech.v.apiKnown': 'known to the browser: to be confirmed by entering VR',
+    'tech.v.handsSeen': '{n} hand(s) tracked during the VR session, 25 joints each',
+    'tech.v.handsGranted': 'granted, but no hand seen: put the controllers down',
+    'tech.v.handsNone': 'not provided by this headset: the controllers act as hands',
+    'tech.v.handsNoApi': 'not supported by this browser: the controllers will act as hands',
+    'tech.v.hapticsSeen': 'yes: the controllers vibrate (feedback when plugging in, at the end stop)',
+    'tech.v.hapticsNone': 'these controllers do not vibrate',
+    'tech.v.noController': 'no controller seen during the session (tracked hands)',
+    'tech.v.hapticsNoApi': 'not supported by this browser',
+    'tech.v.session': '{mode} · granted features: {features}',
+    'tech.v.modeNative': 'direct VR (XRGPUBinding)',
+    'tech.v.modeBridge': 'WebGPU bridge (emulator)',
+    'tech.v.featuresUnknown': 'not reported by the browser',
     'tech.v.offlineReady': 'active, app cached: works without network',
     'tech.v.offlineSoon': 'active, caching in progress',
     'tech.v.noServiceWorker': 'not active yet',
@@ -121,6 +159,8 @@ registerStrings({
     'tech.tip.binding': 'On a real headset, enable "WebXR WebGPU" in its browser\'s experimental settings, then reload.',
     'tech.tip.reload': 'Reload the page once while online: the files will be cached.',
     'tech.tip.install': '"Install" button in the top bar (optional).',
+    'tech.tip.hands': 'On the headset, turn on hand tracking in its settings and put the controllers down; in the emulator, switch to hands if it offers them.',
+    'tech.tip.enterVr': 'Enter VR once, then reopen this panel: it will show what the headset really provides.',
   },
 });
 
@@ -130,16 +170,19 @@ async function measure(app) {
   const facts = {
     secure: !!window.isSecureContext,
     backend: render.backend,
-    threeRevision: window.__THREE__ || '',
+    // Notre Three.js, et non window.__THREE__ : une extension (Immersive Web Emulator) peut charger sa propre copie avant.
+    threeRevision: REVISION,
     gpu: '',
     quality: render.backend === 'webgpu' && render.quality ? { setting: render.quality.setting, level: render.quality.level } : null,
     xr: !!navigator.xr,
     immersiveVR: false,
     xrgpuBinding: typeof globalThis.XRGPUBinding !== 'undefined',
-    headset: isHeadsetBrowser(navigator.userAgent),
+    headset: false, // calculé plus bas, quand la carte graphique est connue
     serviceWorker: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
     cached: false,
     standalone: isStandalone(),
+    ...apiSupport(globalThis), // handApi, hapticApi : API connues du navigateur
+    observed: (app.xr && app.xr.observed) || null, // ce qu'a fourni la dernière session VR
   };
   const tasks = [];
   if (render.backend === 'webgpu' && navigator.gpu) {
@@ -152,6 +195,9 @@ async function measure(app) {
     tasks.push(caches.keys().then((keys) => { facts.cached = keys.length > 0; }).catch(() => {}));
   }
   await Promise.all(tasks);
+  // L'émulateur se fait passer pour un Quest : le système et la carte graphique disent si c'est un vrai casque.
+  const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  facts.headset = isRealHeadset({ userAgent: navigator.userAgent, platform, gpu: facts.gpu });
   return facts;
 }
 

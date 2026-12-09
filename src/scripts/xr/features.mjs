@@ -1,0 +1,106 @@
+// Fonctions WebXR utiles au laboratoire : ce que la session demande, et ce que l'appareil fournit
+// vraiment. Module pur (aucun accès direct au navigateur) : testé dans
+// src/scripts/tests/xrFeatures.test.mjs, affiché par le panneau « Technologies ».
+//
+// Deux temps de mesure :
+//   1. AVANT la VR, on ne peut savoir que si le navigateur CONNAÎT une API (l'interface XRHand
+//      existe, les manettes savent vibrer). Le casque, lui, n'est interrogé qu'à l'ouverture d'une
+//      session ;
+//   2. PENDANT la VR, on observe ce qui est réellement là : fonctions accordées par la session
+//      (session.enabledFeatures), mains suivies (inputSource.hand), manettes capables de vibrer
+//      (gamepad.hapticActuators ou gamepad.vibrationActuator). Le résultat est gardé pour le panneau.
+//
+// Les fonctions de réalité augmentée (depth-sensing, image-tracking, hit-test, anchors,
+// plane-detection) ne sont pas demandées : elles n'ont rien à mesurer dans un laboratoire virtuel.
+
+/** Fonctions facultatives demandées à l'ouverture d'une session : absentes, la VR marche quand même. */
+export const OPTIONAL_FEATURES = Object.freeze(['local-floor', 'bounded-floor', 'hand-tracking']);
+
+/** Nombre d'articulations d'une main suivie (WebXR Hand Input). */
+export const HAND_JOINTS = 25;
+
+/**
+ * Ce que le navigateur connaît, sans session ouverte.
+ * @param {Object} scope  l'objet global (window, ou un faux objet dans les tests)
+ * @returns {{ handApi: boolean, hapticApi: boolean }}
+ */
+export function apiSupport(scope = globalThis) {
+  return {
+    handApi: typeof scope.XRHand !== 'undefined',
+    hapticApi: typeof scope.GamepadHapticActuator !== 'undefined',
+  };
+}
+
+/** Une manette peut-elle vibrer ? (Gamepad Extensions, ou l'API plus récente vibrationActuator.) */
+export function canVibrate(gamepad) {
+  if (!gamepad) return false;
+  if (gamepad.hapticActuators && gamepad.hapticActuators.length > 0) return true;
+  return !!(gamepad.vibrationActuator && typeof gamepad.vibrationActuator.playEffect === 'function');
+}
+
+/**
+ * Ce que la session ouverte fournit, d'après ses sources d'entrée.
+ * @param {{ enabledFeatures?: string[], inputSources?: Iterable<Object> }} session
+ * @param {'native'|'bridge'} mode  voie utilisée (gpuBridge.mjs)
+ * @returns {{ mode: string, features: string[]|null, hands: number, handFeature: boolean, controllers: number, haptics: boolean }}
+ */
+export function sessionCapabilities(session, mode) {
+  const features = Array.isArray(session.enabledFeatures) ? [...session.enabledFeatures].sort() : null;
+  let hands = 0;
+  let controllers = 0;
+  let haptics = false;
+  for (const source of session.inputSources || []) {
+    if (source.hand) hands++;
+    else if (source.gamepad) controllers++;
+    if (canVibrate(source.gamepad)) haptics = true;
+  }
+  return { mode, features, hands, handFeature: !!features && features.includes('hand-tracking'), controllers, haptics };
+}
+
+/**
+ * Cumule ce qui a été vu pendant une session : les mains et les manettes peuvent apparaître et
+ * disparaître (on pose les manettes, le casque passe aux mains), on garde le maximum observé.
+ */
+export function mergeCapabilities(before, now) {
+  if (!before) return { ...now };
+  return {
+    mode: now.mode,
+    features: now.features || before.features,
+    hands: Math.max(before.hands, now.hands),
+    handFeature: before.handFeature || now.handFeature,
+    controllers: Math.max(before.controllers, now.controllers),
+    haptics: before.haptics || now.haptics,
+  };
+}
+
+/**
+ * Suit une session : appelle `onChange(capacités)` à l'ouverture puis à chaque changement de
+ * sources d'entrée. Retourne une fonction qui arrête le suivi.
+ */
+export function watchSession(session, mode, onChange) {
+  let seen = null;
+  const update = () => {
+    seen = mergeCapabilities(seen, sessionCapabilities(session, mode));
+    onChange(seen);
+  };
+  session.addEventListener('inputsourceschange', update);
+  update();
+  return () => session.removeEventListener('inputsourceschange', update);
+}
+
+const STORE_KEY = '3dnt.xr.observed';
+
+/** Garde ce qu'a fourni la dernière session VR (le panneau le montre même après un rechargement). */
+export function rememberCapabilities(seen, storage = globalThis.localStorage) {
+  try { storage.setItem(STORE_KEY, JSON.stringify(seen)); } catch { /* stockage indisponible : tant pis */ }
+}
+
+/** Ce qu'a fourni la dernière session VR, ou null. */
+export function recallCapabilities(storage = globalThis.localStorage) {
+  try {
+    const seen = JSON.parse(storage.getItem(STORE_KEY));
+    return seen && typeof seen.mode === 'string' && typeof seen.hands === 'number' ? seen : null;
+  } catch {
+    return null;
+  }
+}

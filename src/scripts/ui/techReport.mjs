@@ -13,6 +13,19 @@ export function isHeadsetBrowser(userAgent = '') {
   return /OculusBrowser|Quest|Pico|Wolvic/i.test(String(userAgent));
 }
 
+/**
+ * Vrai casque autonome ? L'identifiant ne suffit pas : l'Immersive Web Emulator se fait passer pour
+ * un Meta Quest 3 (« OculusBrowser ») alors qu'on est sur un PC. Un système de bureau (Windows,
+ * macOS) ou une carte graphique de PC (Intel, NVIDIA, AMD, Apple) trahit l'émulateur ; un vrai
+ * casque a une puce mobile (Qualcomm Adreno sur Meta Quest et Pico).
+ * @param {{ userAgent?: string, platform?: string, gpu?: string }} device  gpu : nom de gpuName()
+ */
+export function isRealHeadset({ userAgent = '', platform = '', gpu = '' } = {}) {
+  if (!isHeadsetBrowser(userAgent)) return false;
+  if (/^(win|mac)|windows|macos/i.test(String(platform).trim())) return false;
+  return !/\b(intel|nvidia|amd|ati|apple)\b/i.test(String(gpu));
+}
+
 /** Nom lisible de la carte graphique d'après GPUAdapterInfo ({ vendor, architecture, description }). */
 export function gpuName(info) {
   if (!info) return '';
@@ -24,7 +37,8 @@ export function gpuName(info) {
  * @param {Object} f  faits mesurés :
  *   secure, backend ('webgpu' | 'mock'), threeRevision, gpu (nom ou ''), quality ({ setting, level } ou null),
  *   xr (navigator.xr existe), immersiveVR (session immersive-vr possible), xrgpuBinding (XRGPUBinding existe),
- *   headset (navigateur d'un casque), serviceWorker (actif sur la page), cached (fichiers en cache), standalone
+ *   headset (navigateur d'un casque), serviceWorker (actif sur la page), cached (fichiers en cache), standalone,
+ *   handApi / hapticApi (le navigateur connaît l'API), observed (ce qu'a fourni la dernière session VR, ou null)
  * @returns {{ id: string, level: 'ok'|'warn'|'bad'|'na', value: { key: string, params?: Object }, tip: string|null }[]}
  */
 export function techRows(f) {
@@ -51,6 +65,32 @@ export function techRows(f) {
   else if (f.xrgpuBinding) row('vr', 'ok', 'tech.v.vrNative');
   else if (f.headset) row('vr', 'bad', 'tech.v.vrImpossible', undefined, 'tech.tip.binding');
   else row('vr', 'ok', 'tech.v.vrBridge');
+
+  // Gestes réalistes : suivi des mains et vibration des manettes (src/scripts/xr/features.mjs).
+  // Avant toute session, on sait seulement si le navigateur connaît l'API ; après une session,
+  // on montre ce que le casque a réellement fourni (f.observed).
+  const seen = f.observed;
+  const vrPossible = webgpu && f.xr && f.immersiveVR;
+  if (seen && seen.hands > 0) row('hands', 'ok', 'tech.v.handsSeen', { n: seen.hands });
+  else if (seen && seen.handFeature) row('hands', 'warn', 'tech.v.handsGranted', undefined, 'tech.tip.hands');
+  else if (seen) row('hands', 'na', 'tech.v.handsNone', undefined, f.handApi ? 'tech.tip.hands' : null);
+  else if (!vrPossible) row('hands', 'na', 'tech.v.noVr');
+  else if (f.handApi) row('hands', 'warn', 'tech.v.apiKnown', undefined, 'tech.tip.enterVr');
+  else row('hands', 'na', 'tech.v.handsNoApi');
+
+  if (seen && seen.haptics) row('haptics', 'ok', 'tech.v.hapticsSeen');
+  else if (seen && seen.controllers > 0) row('haptics', 'na', 'tech.v.hapticsNone');
+  else if (seen) row('haptics', 'na', 'tech.v.noController');
+  else if (!vrPossible) row('haptics', 'na', 'tech.v.noVr');
+  else if (f.hapticApi) row('haptics', 'warn', 'tech.v.apiKnown', undefined, 'tech.tip.enterVr');
+  else row('haptics', 'na', 'tech.v.hapticsNoApi');
+
+  if (seen) {
+    row('session', 'ok', 'tech.v.session', {
+      mode: seen.mode === 'native' ? 'tech.v.modeNative' : 'tech.v.modeBridge',
+      features: seen.features && seen.features.length ? seen.features.join(', ') : 'tech.v.featuresUnknown',
+    });
+  }
 
   // Application installable et hors ligne.
   if (f.serviceWorker && f.cached) row('offline', 'ok', 'tech.v.offlineReady');
