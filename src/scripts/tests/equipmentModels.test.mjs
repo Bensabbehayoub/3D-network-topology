@@ -1,4 +1,4 @@
-// Modèles 3D de la salle des équipements, construits pour de vrai (sans carte graphique) : dimensions, placement dans les
+// Modèles 3D de l'aile des équipements, construits pour de vrai (sans carte graphique) : dimensions, placement dans les
 // baies, chevauchements, nombre d'appels de dessin (src/scripts/render/equipment/*.mjs).
 // Les textures sont des canevas muets (three-env.mjs) : on vérifie la géométrie, pas l'image.
 import { test } from 'node:test';
@@ -10,7 +10,12 @@ const { buildRack } = await import('../render/equipment/rack.mjs');
 const { createEquipmentRoom } = await import('../render/equipment/room.mjs');
 const { EQUIPMENT, EQUIPMENT_IDS, TRANSCEIVERS } = await import('../render/equipment/catalog.mjs');
 const { equipmentLayout, U_HEIGHT, PANEL_WIDTH, BODY_WIDTH } = await import('../render/equipment/layout.mjs');
-const { EQUIPMENT_ROOM_PLAN, RACK_CABINET, uBottom, rackHeight, validatePlan, freeRuns, takeFromPlan } = await import('../render/equipment/rackPlan.mjs');
+const { RACK_CABINET, uBottom, rackHeight, validatePlan, freeRuns, takeFromPlan } = await import('../render/equipment/rackPlan.mjs');
+const { ROOMS, ROOM_PLANS } = await import('../render/equipment/rooms.mjs');
+const { CABLE_REELS } = await import('../render/equipment/catalog.mjs');
+
+/** Toutes les baies de l'aile (cinq par salle à baies). */
+const RACKS = Object.values(ROOM_PLANS).flatMap((plan) => plan.racks);
 const { mergeInstances } = await import('../render/mergeStatic.mjs');
 const { buildDeviceModel } = await import('../render/deviceModels.mjs');
 const { LAB_SCALE, RACK_UNIT } = await import('../render/labLayout.mjs');
@@ -55,22 +60,22 @@ test('modèles : les boîtiers posés reposent sur leurs patins (rien ne flotte,
     const box = boxOf(buildEquipment(id));
     assert.ok(Math.abs(box.min.y) < EPS, `${id} : bas à y = ${box.min.y}`);
   }
-  const ap = boxOf(buildEquipment('access-point'));
+  const ap = boxOf(buildEquipment('aruba-ap515'));
   assert.ok(Math.abs(ap.min.y) < 0.01, 'le point d\'accès se fixe au plafond');
 });
 
-test('modèles : un équipement de la simulation (ref) est le modèle existant, étiré à 19 pouces', () => {
-  const reused = buildEquipment('access-switch-24');
-  const original = buildDeviceModel({ type: 'switch', model: 'sw-24m' });
-  assert.deepEqual(sizeOf(original).toArray().map((v) => +v.toFixed(4)), sizeOf(reused).toArray().map((v, i) => +(v / (i === 0 ? reused.scale.x : 1)).toFixed(4)));
-  const body = boxOf(reused);
-  assert.ok(body.max.x - body.min.x <= PANEL_WIDTH + 0.1);
-  assert.equal(reused.userData.leds, original.userData.leds ? reused.userData.leds : null);
-  assert.ok(MODELS['sw-24m']);
+test('modèles : portables et téléphones posés sur la tablette, écran relevé', () => {
+  for (const id of ['dell-latitude', 'yealink-t54w']) {
+    const size = sizeOf(buildEquipment(id));
+    const spec = EQUIPMENT[id];
+    assert.ok(size.y > spec.size[1] * 0.5, `${id} : l'écran se relève (${size.y})`);
+    assert.ok(size.x <= spec.size[0] + EPS, `${id} : largeur`);
+  }
+  assert.ok(MODELS['pc-std']);
 });
 
 test('modèles : les voyants sont un seul InstancedMesh par boîtier, et une partie des ports est allumée', () => {
-  const object = buildEquipment('access-switch-48');
+  const object = buildEquipment('cisco-c9200l');
   const leds = object.userData.leds;
   assert.ok(leds && leds.mesh.isInstancedMesh);
   let ledMeshes = 0;
@@ -96,7 +101,7 @@ test('modèles : modules optiques et plaques d\'obturation', () => {
 });
 
 test('baies : chaque équipement est dans son U, entre les rails, sans chevaucher son voisin', () => {
-  for (const rack of EQUIPMENT_ROOM_PLAN.racks) {
+  for (const rack of RACKS) {
     const built = buildRack(rack);
     built.group.updateMatrixWorld(true);
     assert.equal(built.placed.length, rack.items.length);
@@ -121,7 +126,7 @@ test('baies : chaque équipement est dans son U, entre les rails, sans chevauche
 });
 
 test('baies : ce que portent les tablettes repose dessus', () => {
-  const rack = EQUIPMENT_ROOM_PLAN.racks.find((r) => r.items.some((item) => item.on));
+  for (const rack of RACKS.filter((r) => r.items.some((item) => item.on))) {
   const built = buildRack(rack);
   for (const item of rack.items.filter((i) => i.on)) {
     const holder = built.placed.find((p) => p.u === item.u && p.id === 'shelf-2u').object;
@@ -136,10 +141,11 @@ test('baies : ce que portent les tablettes repose dessus', () => {
       assert.ok(boxOf(children[i]).min.x >= boxOf(children[i - 1]).max.x - EPS, 'deux boîtiers ne se chevauchent pas sur la tablette');
     }
   }
+  }
 });
 
 test('baies : les U libres reçoivent une plaque d\'obturation, un U à la fois', () => {
-  for (const rack of EQUIPMENT_ROOM_PLAN.racks) {
+  for (const rack of RACKS) {
     const blanks = freeRuns(rack).reduce((sum, run) => sum + run.units, 0);
     assert.ok(blanks >= 1);
     const built = buildRack(rack);
@@ -149,39 +155,44 @@ test('baies : les U libres reçoivent une plaque d\'obturation, un U à la fois'
   }
 });
 
-test('salle : se construit, à l\'intérieur de ses murs, avec peu d\'appels de dessin', () => {
-  const plan = EQUIPMENT_ROOM_PLAN;
-  assert.equal(validatePlan(plan).ok, true);
-  const room = createEquipmentRoom({ plan });
-  assert.ok(room.stats.devices >= 60, `${room.stats.devices} équipements`);
-  assert.ok(room.stats.drawCalls < 250, `${room.stats.drawCalls} appels de dessin`);
-  assert.deepEqual(room.bounds, { minX: plan.room.minX, maxX: plan.room.maxX, minZ: plan.room.minZ, maxZ: plan.room.maxZ });
-  const box = boxOf(room.group);
-  assert.ok(box.min.x >= plan.room.minX - 0.02 && box.max.x <= plan.room.maxX + 0.05 && box.min.z >= plan.room.minZ - 0.02 && box.max.z <= plan.room.maxZ + 0.02, 'tout est dans la salle');
-  assert.ok(box.max.y <= plan.room.height + 0.02, 'sous le plafond');
-  assert.ok(box.min.y >= -0.02, 'sur le sol');
-  assert.equal(room.obstacles.length, plan.racks.length + plan.floor.length + plan.shelving.length + plan.catalog.length);
-  assert.ok(room.entry.x < plan.room.maxX && Math.abs(room.entry.z - plan.door.z) < 1e-9);
-  room.group.traverse((child) => {
-    if (!child.isMesh) return;
-    const position = child.geometry.attributes.position;
-    for (let i = 0; i < position.array.length; i += 997) assert.ok(Number.isFinite(position.array[i]), 'aucune coordonnée invalide');
-  });
-  room.dispose();
+test('salles : chacune se construit, à l\'intérieur de ses murs, avec peu d\'appels de dessin', () => {
+  for (const { id } of ROOMS) {
+    const plan = ROOM_PLANS[id];
+    assert.equal(validatePlan(plan).ok, true, `${id} : plan valide`);
+    const room = createEquipmentRoom({ plan });
+    assert.ok(room.stats.drawCalls < 160, `${id} : ${room.stats.drawCalls} appels de dessin`);
+    assert.deepEqual(room.bounds, { minX: plan.room.minX, maxX: plan.room.maxX, minZ: plan.room.minZ, maxZ: plan.room.maxZ });
+    const box = boxOf(room.group);
+    assert.ok(box.min.x >= plan.room.minX - 0.05 && box.max.x <= plan.room.maxX + 0.05 && box.min.z >= plan.room.minZ - 0.05 && box.max.z <= plan.room.maxZ + 0.05, `${id} : tout est dans la salle`);
+    assert.ok(box.max.y <= plan.room.height + 0.02, `${id} : sous le plafond`);
+    assert.ok(box.min.y >= -0.02, `${id} : sur le sol`);
+    assert.equal(room.obstacles.length, plan.racks.length + plan.floor.length + plan.shelving.length + plan.catalog.length + plan.labFurniture.length, `${id} : obstacles`);
+    assert.ok(Math.abs(room.entry.z - plan.door.z) < 1e-9);
+    room.group.traverse((child) => {
+      if (!child.isMesh) return;
+      const position = child.geometry.attributes.position;
+      for (let i = 0; i < position.array.length; i += 997) assert.ok(Number.isFinite(position.array[i]), 'aucune coordonnée invalide');
+    });
+    room.dispose();
+  }
 });
 
-test('salle : les volumes de visée désignent chaque équipement installé (plus de porte)', () => {
-  const room = createEquipmentRoom();
-  const hits = room.pickables.children.map((child) => child.userData);
-  assert.equal(hits.filter((h) => h.kind === 'annexDoor').length, 0, 'passage libre : pas de porte à viser');
-  const equipment = hits.filter((h) => h.kind === 'equipment');
-  for (const rack of EQUIPMENT_ROOM_PLAN.racks) {
-    for (const item of rack.items) assert.ok(equipment.some((h) => h.id === item.id && h.rack === rack.id && h.u === item.u), `${rack.id} U${item.u} ${item.id}`);
+test('salles : les volumes de visée désignent chaque équipement exposé', () => {
+  for (const { id, layout } of ROOMS) {
+    const plan = ROOM_PLANS[id];
+    const room = createEquipmentRoom({ plan });
+    const hits = room.pickables.children.map((child) => child.userData);
+    assert.equal(hits.filter((h) => h.kind === 'annexDoor').length, 0, 'passage libre : pas de porte à viser');
+    const equipment = hits.filter((h) => h.kind === 'equipment');
+    for (const rack of plan.racks) {
+      for (const item of rack.items) assert.ok(equipment.some((h) => h.id === item.id && h.rack === rack.id && h.u === item.u), `${rack.id} U${item.u} ${item.id}`);
+    }
+    for (const item of plan.floor) assert.ok(equipment.some((h) => h.id === item.id && h.where === 'floor'), `${id} : ${item.id} au sol`);
+    for (const unit of plan.catalog) for (const shown of unit.rows.flat()) assert.ok(equipment.some((h) => h.id === shown && h.where === unit.id), `${unit.id} : ${shown}`);
+    if (layout === 'furniture') assert.equal(hits.filter((h) => h.kind === 'labFurniture').length, plan.labFurniture.length);
+    for (const child of room.pickables.children) assert.equal(child.material.visible, false, 'invisible');
+    room.dispose();
   }
-  assert.ok(equipment.some((h) => h.where === 'floor') && equipment.some((h) => h.where === 'ceiling') && equipment.some((h) => h.where === 'spares'));
-  for (const child of room.pickables.children) assert.equal(child.material.visible, false, 'invisible');
-  // Un volume de visée englobe bien son équipement : son centre est dans la salle.
-  for (const child of room.pickables.children) assert.ok(child.position.x > -5.6 && child.position.x < 5.6 && child.position.y > 0);
 });
 
 test('salle : la fusion regroupe les voyants et les pièces fixes sans changer ce qu\'on voit', () => {
@@ -228,21 +239,26 @@ test('salle : BODY_WIDTH et U_HEIGHT sont ceux du laboratoire (les deux salles o
   assert.ok(BODY_WIDTH < PANEL_WIDTH);
 });
 
-test("salle : l'étagère du catalogue montre un exemplaire de chaque équipement, à prendre", () => {
-  const room = createEquipmentRoom();
-  const stock = room.pickables.children.map((c) => c.userData).filter((h) => h.kind === 'equipment' && /^stock-/.test(h.where));
-  assert.deepEqual(new Set(stock.map((h) => h.id)), new Set(EQUIPMENT_IDS));
-  const copy = takeFromPlan(EQUIPMENT_ROOM_PLAN, { id: 'edge-router-1u', where: 'stock-a' });
+test('salles : une vitrine montre les quatre modèles d\'une marque, à prendre sans la vider', () => {
+  const plan = ROOM_PLANS.wireless;
+  const room = createEquipmentRoom({ plan });
+  for (const unit of plan.catalog) {
+    const shown = room.pickables.children.map((c) => c.userData).filter((h) => h.kind === 'equipment' && h.where === unit.id);
+    assert.equal(shown.length, 4, unit.id);
+    for (const h of shown) assert.equal(EQUIPMENT[h.id].maker, unit.brand, `${h.id} : marque de la vitrine`);
+  }
+  const unit = plan.catalog[0];
+  const copy = takeFromPlan(plan, { id: unit.rows[0][0], where: unit.id });
   assert.equal(copy.copy, true);
-  assert.equal(copy.plan, EQUIPMENT_ROOM_PLAN, 'le plan ne change pas');
+  assert.equal(copy.plan, plan, 'le plan ne change pas');
   room.dispose();
 });
 
-test('salle : chaque bobine du rack à câbles est un objet à prendre', () => {
-  const room = createEquipmentRoom();
-  const reels = room.pickables.children.map((c) => c.userData).filter((h) => h.kind === 'reel' && h.where === 'cables');
-  const wanted = EQUIPMENT_ROOM_PLAN.shelving.find((u) => u.id === 'cables').boards.flatMap((b) => b.reels);
-  assert.deepEqual(reels.map((h) => h.id).sort(), [...wanted].sort());
-  assert.ok(reels.every((h) => h.where === 'cables'));
+test('salles : chaque bobine de la salle des câbles est un objet à prendre', () => {
+  const plan = ROOM_PLANS.cables;
+  const room = createEquipmentRoom({ plan });
+  const reels = room.pickables.children.map((c) => c.userData).filter((h) => h.kind === 'reel');
+  assert.deepEqual(reels.map((h) => h.id).sort(), Object.keys(CABLE_REELS).sort());
+  for (const h of reels) assert.equal(h.where, `cables-${CABLE_REELS[h.id].maker}`);
   room.dispose();
 });

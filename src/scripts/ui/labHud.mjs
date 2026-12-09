@@ -14,7 +14,8 @@
 
 import { Topics } from '../sim/events.mjs';
 import { MODELS, CABLES, cableSummary, modelOf, systemOf } from '../sim/catalog.mjs';
-import { equipmentOf, labModelOf, CABLE_REELS } from '../render/equipment/catalog.mjs';
+import { equipmentOf, labModelOf, simCableOf, CABLE_REELS } from '../render/equipment/catalog.mjs';
+import { ROOMS } from '../render/equipment/rooms.mjs';
 import { FURNITURE } from '../render/labLayout.mjs';
 import * as B from '../sim/builder.mjs';
 import { el } from './dom.mjs';
@@ -38,7 +39,8 @@ registerStrings({
     'lab.deviceTouch': 'Boutons « Console » et « Choisir »',
     'lab.deviceNoConsole': 'Clic : sélectionner · pas de console (non administrable)',
     'lab.catalog': 'Clic : le prendre en main, puis l\'installer sur un meuble (baie, bureau ou table)',
-    'lab.furnitureCatalog': 'Clic : le prendre, puis le poser dans la salle (R : tourner)',
+    'lab.labFurniture': 'Clic : le prendre · E : l\'emporter dans le labo pour l\'y poser (R : tourner)',
+    'lab.furnitureCarried': '{name} dans vos mains : posez-le dans le labo (R : tourner).',
     'lab.furniture': 'Meuble',
     'lab.grab': 'Prendre',
     'lab.rotate': 'Tourner',
@@ -48,17 +50,19 @@ registerStrings({
     'lab.packet': "Clic : afficher son contenu dans l'inspecteur (mettez d'abord en pause)",
     'lab.cableChosen': 'Câble choisi : {cable}. Les prochains branchements (outil « Relier », bouton « Câbler » en VR) l\'utiliseront.',
     'lab.welcomeTitle': 'Bienvenue au labo, Steve',
-    'lab.welcome': 'Les switchs, routeurs, pare-feu et serveurs du scénario sont installés dans les baies ; les PC sont sur les postes de travail. Visez un routeur, un switch ou un pare-feu et appuyez sur E pour ouvrir sa console. Pour monter votre propre réseau : prenez un meuble sur l\'étagère « Mobilier » et posez-le (R : tourner), prenez un modèle sur l\'étagère « Équipements » et installez-le sur le bon meuble, puis prenez un câble et branchez-le prise par prise. F reprend ce que vous visez (ou débranche une prise) et repose ce que vous avez en main.',
+    'lab.welcome': 'Les switchs, routeurs, pare-feu et serveurs du scénario sont installés dans les baies ; les PC sont sur les postes de travail. Visez un routeur, un switch ou un pare-feu et appuyez sur E pour ouvrir sa console. Pour monter votre propre réseau : prenez un meuble dans la salle du mobilier de l\'aile des équipements (passage au fond du labo, touche G) et posez-le (R : tourner), prenez un modèle sur l\'étagère « Équipements » et installez-le sur le bon meuble, puis prenez un câble et branchez-le prise par prise. F reprend ce que vous visez (ou débranche une prise) et repose ce que vous avez en main.',
     'lab.start': 'Commencer',
     'lab.missions': 'Missions',
     'lab.console': 'Console',
     'lab.select': 'Choisir',
-    'lab.annex': 'Salle des équipements',
+    'lab.annex': 'Salles des équipements',
     'lab.annexBack': 'Retour au labo',
-    'lab.annexTitle': 'Baies 19 pouces : cœur de réseau, accès, serveurs, sécurité · touche G',
-    'lab.annexBackTitle': 'Repasser la porte et revenir dans le laboratoire · touche G',
-    'lab.annexDoor': 'Salle des équipements',
-    'lab.annexDoorHint': 'Clic : entrer dans la salle des baies 19 pouces',
+    'lab.annexTitle': 'Un couloir et dix salles, une par type de matériel, cinq grandes marques chacune · touche G',
+    'lab.annexBackTitle': 'Revenir dans le laboratoire · touche G',
+    'lab.annexDoor': 'Aile des équipements',
+    'lab.annexDoorHint': 'Clic : entrer dans le couloir des salles d\'équipements',
+    'lab.roomPick': 'Aller à une salle…',
+    'lab.roomPickTitle': 'Aller directement dans une salle de l\'aile des équipements',
     'lab.annexExitHint': 'Clic : revenir dans le laboratoire',
     'lab.equipmentTake': 'Clic ou F : le prendre en main',
     'lab.equipmentAdd': 'E : l\'emporter dans le labo (modèle de la simulation)',
@@ -88,7 +92,8 @@ registerStrings({
     'lab.deviceTouch': '"Console" and "Choose" buttons',
     'lab.deviceNoConsole': 'Click: select · no console (unmanaged)',
     'lab.catalog': 'Click: take it in hand, then install it on a piece of furniture (rack, desk or bench)',
-    'lab.furnitureCatalog': 'Click: take it, then place it in the room (R: rotate)',
+    'lab.labFurniture': 'Click: take it · E: carry it to the lab to place it there (R: rotate)',
+    'lab.furnitureCarried': '{name} in your hands: place it in the lab (R: rotate).',
     'lab.furniture': 'Furniture',
     'lab.grab': 'Pick up',
     'lab.rotate': 'Rotate',
@@ -98,17 +103,19 @@ registerStrings({
     'lab.packet': 'Click: show its content in the inspector (pause first)',
     'lab.cableChosen': 'Cable chosen: {cable}. The next connections ("Connect" tool, "Cable" button in VR) will use it.',
     'lab.welcomeTitle': 'Welcome to the lab, Steve',
-    'lab.welcome': 'The scenario\'s switches, routers, firewalls and servers are installed in the racks; the PCs sit on the workstations. Aim at a router, a switch or a firewall and press E to open its console. To build your own network: take a piece of furniture from the "Furniture" shelf and place it (R: rotate), take a model from the "Equipment" shelf and install it on the right furniture, then take a cable and plug it in port by port. F picks up what you aim at (or unplugs a port) and puts back what you hold.',
+    'lab.welcome': 'The scenario\'s switches, routers, firewalls and servers are installed in the racks; the PCs sit on the workstations. Aim at a router, a switch or a firewall and press E to open its console. To build your own network: take a piece of furniture in the furniture room of the equipment wing (passage at the back of the lab, G key) and place it (R: rotate), take a model from the "Equipment" shelf and install it on the right furniture, then take a cable and plug it in port by port. F picks up what you aim at (or unplugs a port) and puts back what you hold.',
     'lab.start': 'Start',
     'lab.missions': 'Missions',
     'lab.console': 'Console',
     'lab.select': 'Choose',
-    'lab.annex': 'Equipment room',
+    'lab.annex': 'Equipment rooms',
     'lab.annexBack': 'Back to the lab',
-    'lab.annexTitle': '19-inch racks: core, access, servers, security · G key',
-    'lab.annexBackTitle': 'Go back through the door into the laboratory · G key',
-    'lab.annexDoor': 'Equipment room',
-    'lab.annexDoorHint': 'Click: enter the 19-inch rack room',
+    'lab.annexTitle': 'A corridor and ten rooms, one per kind of hardware, five major brands each · G key',
+    'lab.annexBackTitle': 'Go back to the laboratory · G key',
+    'lab.annexDoor': 'Equipment wing',
+    'lab.annexDoorHint': 'Click: enter the corridor of equipment rooms',
+    'lab.roomPick': 'Go to a room…',
+    'lab.roomPickTitle': 'Go straight to a room of the equipment wing',
     'lab.annexExitHint': 'Click: go back to the laboratory',
     'lab.equipmentTake': 'Click or F: pick it up',
     'lab.equipmentAdd': 'E: take it to the lab (simulator model)',
@@ -147,7 +154,17 @@ export function initLabHud(app) {
   const viewButton = el('button', { type: 'button', class: 'btn', id: 'lab-view', onclick: () => (lab.active ? lab.exit() : lab.enter()) });
   // Salle des équipements : même geste dans les deux sens (bouton, touche G ou clic sur la porte).
   const roomButton = el('button', { type: 'button', class: 'btn', id: 'lab-room', hidden: true, onclick: () => lab.toggleEquipmentRoom() });
-  const bar = el('div', { class: 'lab-bar' }, roomButton, modeButton, viewButton);
+  // Aller directement dans une salle de l'aile (la liste suit l'ordre du couloir : à gauche, puis à droite).
+  const roomPick = el('select', { id: 'lab-room-pick', hidden: true, onchange: () => {
+    const id = roomPick.value;
+    roomPick.value = '';
+    roomPick.blur(); // sinon ZQSD changent de salle au lieu de faire marcher Steve
+    if (id) lab.goToRoom(id);
+  } });
+  const fillRoomPick = () => roomPick.replaceChildren(el('option', { value: '' }, t('lab.roomPick')),
+    ...ROOMS.map((room) => el('option', { value: room.id }, localize(room.title))));
+  fillRoomPick();
+  const bar = el('div', { class: 'lab-bar' }, roomPick, roomButton, modeButton, viewButton);
   const touchButtons = el('div', { class: 'lab-touch-actions' },
     el('button', { type: 'button', class: 'btn btn-primary', id: 'lab-touch-console', onclick: () => act('console') }, t('lab.console')),
     el('button', { type: 'button', class: 'btn', id: 'lab-touch-select', onclick: () => act('select') }, t('lab.select')),
@@ -189,10 +206,10 @@ export function initLabHud(app) {
       title = model.name;
       lines = [localize(model.description)];
       hint = t('lab.catalog');
-    } else if (target.kind === 'furnitureCatalog') {
+    } else if (target.kind === 'labFurniture') {
       title = localize(FURNITURE[target.furniture].name);
       lines = [localize(FURNITURE[target.furniture].description)];
-      hint = t('lab.furnitureCatalog');
+      hint = t('lab.labFurniture');
     } else if (target.kind === 'furniture') {
       title = localize(FURNITURE[target.furniture].name);
       lines = [];
@@ -214,7 +231,9 @@ export function initLabHud(app) {
     } else if (target.kind === 'reel') {
       const reel = CABLE_REELS[target.id];
       title = reel ? localize(reel.name) : target.id;
-      lines = CABLES[target.id] ? [localize(cableSummary(target.id)), t('lab.equipmentAdd')] : [];
+      const cable = simCableOf(target.id); // le câble de la simulation qui lui correspond (Cat 6, fibre…)
+      lines = reel ? [reel.kind] : [];
+      if (cable && CABLES[cable]) lines.push(localize(cableSummary(cable)), t('lab.equipmentAdd'));
       hint = t('lab.equipmentTake');
     } else if (target.kind === 'rackBay' || target.kind === 'annexFloor') {
       const spec = equipmentOf(target.id);
@@ -270,7 +289,11 @@ export function initLabHud(app) {
       return;
     }
     if (target.kind === 'reel') {
-      if (what === 'console' && CABLES[target.id]) lab.carryToLab(target); // E : un câble de la simulation, dans les mains du labo
+      if (what === 'console' && CABLES[simCableOf(target.id)]) lab.carryToLab(target); // E : un câble de la simulation, dans les mains du labo
+      return;
+    }
+    if (target.kind === 'labFurniture') {
+      if (what === 'console') lab.carryToLab(target); // E : le meuble, dans les mains du labo
       return;
     }
     if (target.kind === 'equipment') {
@@ -369,6 +392,8 @@ export function initLabHud(app) {
     const on = lab.active;
     const inside = lab.inEquipmentRoom;
     roomButton.hidden = !on;
+    roomPick.hidden = !on;
+    roomPick.title = t('lab.roomPickTitle');
     roomButton.textContent = inside ? t('lab.annexBack') : t('lab.annex');
     roomButton.title = inside ? t('lab.annexBackTitle') : t('lab.annexTitle');
   }
@@ -394,9 +419,12 @@ export function initLabHud(app) {
   }
 
   lab.onMode(paintMode);
-  // Steve sort de la salle des équipements avec un modèle de la simulation : il le tient, à installer sur un meuble.
+  // Steve revient de l'aile des équipements avec un modèle, un câble ou un meuble : il le tient, à installer dans le labo.
   lab.onCarry((carried) => {
-    if (carried.cable) {
+    if (carried.furniture) {
+      if (build) build.takeNewFurniture(carried.furniture);
+      toast(t('lab.furnitureCarried', { name: localize(FURNITURE[carried.furniture].name) }));
+    } else if (carried.cable) {
       if (build) build.takeCableInHand(carried.cable);
       toast(t('lab.cableChosen', { cable: CABLES[carried.cable].name }));
     } else {
@@ -412,6 +440,7 @@ export function initLabHud(app) {
     paintMode(lab.active ? lab.mode : null);
     resume.textContent = t('lab.resume');
     paintPoster();
+    fillRoomPick();
     paintCard(lab.target);
   });
   // L'application s'ouvre dans le laboratoire, sauf avec `?classique` (ou `?classic`) dans l'adresse.

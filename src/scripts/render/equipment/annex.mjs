@@ -1,25 +1,30 @@
-// La salle des équipements « vivante » : sa construction (room.mjs), son plan modifiable et ce que Steve
-// y tient en main. lab.mjs ne connaît que ce module (chargé à la première visite).
+// L'aile des équipements « vivante » : le couloir et ses dix salles (rooms.mjs), leurs plans modifiables et ce que
+// Steve y tient en main. lab.mjs ne connaît que ce module (chargé peu après l'entrée dans le labo).
 //
-//   - Le plan (rackPlan.mjs) est la seule source de vérité. Prendre un équipement le retire du plan, le
-//     poser l'y ajoute ; la salle est ensuite reconstruite d'après le nouveau plan. Un plan refusé par
-//     validatePlan (U pris, trop profond, passage bloqué…) n'est jamais construit : le geste est refusé.
-//   - L'équipement pris est tenu dans les mains de Steve (labHands.mjs : `hands.setHeld`) ; reposer le met à la
-//     place visée, `putBack` le remet où il était. Un exemplaire pris sur l'étagère du catalogue ne vide pas l'étagère.
-//   - Il suit Steve d'une salle à l'autre : s'il reprend un modèle de la simulation (`ref`), `takeForLab` le rend
-//     pour que le labo le mette en main comme ceux de l'étagère « Équipements ».
+//   - Chaque salle a son plan (rackPlan.mjs), seule source de vérité. Prendre un équipement le retire du plan, le
+//     poser l'y ajoute ; la salle est ensuite reconstruite d'après le nouveau plan. Un plan refusé par validatePlan
+//     (U pris, trop profond, passage bloqué…) n'est jamais construit : le geste est refusé.
+//   - L'objet pris est tenu dans les mains de Steve (labHands.mjs). Il le suit d'une salle à l'autre : on peut le poser
+//     dans une autre salle ; `putBack` le remet où il était. Un exemplaire pris en vitrine ne vide pas la vitrine.
+//   - En revenant au labo, `takeForLab` rend ce qui a un équivalent dans la simulation : un modèle (`ref`), un câble
+//     (`cable`) ou un meuble de la salle du mobilier (`furniture`), que le labo met en main comme ceux de ses étagères.
+//   - Les salles sont construites à la demande (en arrière-plan, puis dès qu'on en approche) ; seules celles qu'on peut
+//     voir sont affichées, et seule celle où est Steve porte des ombres (render.shadowRoots).
 //
-// Cet état est local à la salle : il n'est pas relié à la simulation.
+// Repère : celui de l'aile (rooms.mjs), posé sans rotation au milieu du passage du labo (setPose).
+// Cet état est local à l'aile : il n'est pas relié à la simulation.
 
 import * as THREE from 'three';
 import { LAB_SCALE } from '../labLayout.mjs';
 import { createEquipmentRoom } from './room.mjs';
+import { createCorridor } from './corridor.mjs';
 import { buildEquipment } from './models.mjs';
-import { equipmentOf, labModelOf, CABLE_REELS } from './catalog.mjs';
+import { labModelOf, simCableOf, CABLE_REELS } from './catalog.mjs';
 import { cablePlug } from '../links.mjs';
 import { cableColor } from '../cableRoute.mjs';
-import { CABLES } from '../../sim/catalog.mjs';
-import { EQUIPMENT_ROOM_PLAN, takeFromPlan, placeInPlan, uAt } from './rackPlan.mjs';
+import { takeFromPlan, placeInPlan, uAt } from './rackPlan.mjs';
+import { ROOMS, ROOM_BY_ID, ROOM_PLANS, roomOffset, roomCenterZ, roomRect, corridorRect, locate } from './rooms.mjs';
+import { DOOR_OPENING } from '../wallOpening.mjs';
 
 /** Donnée de visée (`userData.kind`) portée par un objet ou l'un de ses parents. */
 function dataOf(hit) {
@@ -27,53 +32,141 @@ function dataOf(hit) {
   return null;
 }
 
-/**
- * @param {{ scene: THREE.Scene, hands: object, shadowRoots?: Set, notify?: (code: string, detail?: object) => void }} options
- *   hands : les mains de Steve (labHands.mjs).
- *   notify : 'fixed' (ne se prend pas), 'full' (tablette chargée), 'nofit' (ne tient pas là), 'nowhere'.
- */
-export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {} }) {
-  let plan = EQUIPMENT_ROOM_PLAN;
-  let current = createEquipmentRoom({ plan });
-  current.group.visible = false;
-  scene.add(current.group);
-  if (shadowRoots) shadowRoots.add(current.group);
-  let held = null; // { id, from: plan, reel?: true } : un équipement, ou une bobine de câble (`reel`)
-  let pose = { x: 0, z: 0 }; // position de la salle dans le repère du labo (tournée de -90° autour de y)
-  const applyPose = (group) => { group.position.set(pose.x, 0, pose.z); group.rotation.y = -Math.PI / 2; };
+/** Salle (identifiant) à laquelle appartient un objet visé, ou null (couloir). */
+function roomOf(hit) {
+  for (let object = hit.object; object; object = object.parent) if (object.userData && object.userData.roomId) return object.userData.roomId;
+  return null;
+}
 
-  /** Reconstruit la salle d'après `next` (même parent, même visibilité). */
-  function rebuild(next) {
-    const old = current;
-    const parent = old.group.parent || scene;
-    plan = next;
-    current = createEquipmentRoom({ plan });
-    current.group.visible = old.group.visible;
-    applyPose(current.group);
-    parent.add(current.group);
-    if (shadowRoots) { shadowRoots.delete(old.group); shadowRoots.add(current.group); }
-    parent.remove(old.group);
-    old.dispose();
+/** Taille d'une maquette de meuble tenue en main (m). */
+const MODEL_SIZE = 0.45;
+
+/**
+ * @param {{ scene: THREE.Scene, hands: object, shadowRoots?: Set, notify?: (code: string, detail?: object) => void,
+ *   furnitureModel?: (kind: string) => THREE.Object3D, background?: boolean }} options
+ *   hands : les mains de Steve (labHands.mjs).
+ *   notify : 'fixed' (ne se prend pas), 'full' (tablette chargée), 'nofit' (ne tient pas là).
+ *   furnitureModel : constructeur des meubles du labo (salle du mobilier).
+ *   background : construit les salles l'une après l'autre en arrière-plan (sinon, à la demande seulement).
+ */
+export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {}, furnitureModel = null, background = true }) {
+  const group = new THREE.Group();
+  group.name = 'aile-equipements';
+  group.visible = false;
+  scene.add(group);
+  const corridor = createCorridor();
+  group.add(corridor.group);
+  const pickables = [corridor.pickables];
+
+  const plans = { ...ROOM_PLANS };
+  /** Salles construites : id → room.mjs (positionnée dans le repère de l'aile). */
+  const built = {};
+  let pose = { x: 0, z: 0 };
+  let here = { place: 'lab' }; // où est Steve (locate)
+  let shadowed = null; // groupe de la salle qui porte des ombres
+  let held = null; // { room, from: plan } équipement | { reel, room } bobine | { furniture } meuble
+  let queue = null;
+  let version = 0; // change à chaque salle construite ou reconstruite (le labo relit alors worldRects)
+
+  function build(id) {
+    if (built[id]) return built[id];
+    const room = ROOM_BY_ID[id];
+    const made = createEquipmentRoom({ plan: plans[id], furnitureModel });
+    const { dx, dz } = roomOffset(room);
+    made.group.position.set(dx, 0, dz);
+    made.group.userData.roomId = id;
+    made.group.visible = false;
+    group.add(made.group);
+    built[id] = made;
+    version += 1;
+    refreshPickables();
+    showRooms();
+    return made;
   }
 
-  /** Met l'équipement `id` dans les mains de Steve (à sa taille dans la salle : les mains le réduisent pour le tenir). */
-  function hold(id, from) {
+  function refreshPickables() {
+    pickables.length = 0;
+    pickables.push(corridor.pickables);
+    for (const room of ROOMS) if (built[room.id] && built[room.id].group.visible) pickables.push(built[room.id].pickables);
+  }
+
+  /** Reconstruit la salle `id` d'après `next`. */
+  function rebuild(id, next) {
+    plans[id] = next;
+    const old = built[id];
+    if (!old) return;
+    delete built[id];
+    group.remove(old.group);
+    if (shadowRoots && shadowed === old.group) { shadowRoots.delete(old.group); shadowed = null; }
+    old.dispose();
+    build(id);
+  }
+
+  /** Salles à afficher d'après la place de Steve : la sienne ; dans le couloir, celles de son tronçon ; du labo, les premières. */
+  function wanted() {
+    if (here.place === 'room') return [here.room.id];
+    if (here.place === 'lab') return ROOMS.filter((room) => room.index === 0).map((room) => room.id);
+    const z = here.z;
+    // Les passages voisins : on voit de biais dans les salles proches, pas au-delà.
+    return ROOMS.filter((room) => Math.abs(roomCenterZ(room) - z) < 8).map((room) => room.id);
+  }
+
+  function showRooms() {
+    const show = new Set(group.visible ? wanted() : []);
+    for (const id of Object.keys(built)) built[id].group.visible = show.has(id);
+    refreshPickables();
+    const current = here.place === 'room' && built[here.room.id] ? built[here.room.id].group : null;
+    if (shadowRoots && current !== shadowed) {
+      if (shadowed) shadowRoots.delete(shadowed);
+      if (current) shadowRoots.add(current);
+      shadowed = current;
+    }
+  }
+
+  /** Construit les salles restantes l'une après l'autre, sans bloquer l'image (les plus proches d'abord). */
+  function prebuild() {
+    if (queue || !background) return;
+    queue = ROOMS.slice().sort((a, b) => a.index - b.index).map((room) => room.id);
+    const next = () => {
+      while (queue.length && built[queue[0]]) queue.shift();
+      if (!queue.length) return;
+      build(queue.shift());
+      setTimeout(next, 120);
+    };
+    setTimeout(next, 0);
+  }
+
+  // ------------------------------------------------------------------ ce que Steve tient
+
+  function hold(id) {
     const model = buildEquipment(id);
     const holder = new THREE.Group();
     holder.scale.setScalar(LAB_SCALE);
     holder.add(model);
     holder.traverse((child) => { child.raycast = () => {}; });
-    hands.setHeld(holder, { from });
+    hands.setHeld(holder, { from: null });
     hands.reach();
   }
 
-  /** Met une bobine de câble dans les mains de Steve : un rouleau, puis la fiche au bout (comme les câbles de l'étagère du labo). */
   function holdReel(id) {
     const reel = CABLE_REELS[id];
-    const color = reel.color !== null && reel.color !== undefined ? reel.color : cableColor(id);
+    const color = reel.color !== null && reel.color !== undefined ? reel.color : cableColor(simCableOf(id) || id);
     const plug = cablePlug(color, !!reel.fibre);
     plug.scale.setScalar(0.55);
     hands.setCable(color, plug, null);
+    hands.reach();
+  }
+
+  /** Maquette du meuble (réduite pour tenir dans les mains), comme celles de l'ancienne étagère « Mobilier ». */
+  function holdFurniture(kind) {
+    const model = furnitureModel ? furnitureModel(kind) : new THREE.Group();
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const holder = new THREE.Group();
+    holder.scale.setScalar(MODEL_SIZE / Math.max(size.x, size.y, size.z, 0.01));
+    holder.add(model);
+    holder.traverse((child) => { child.raycast = () => {}; });
+    hands.setHeld(holder, { from: null });
     hands.reach();
   }
 
@@ -83,61 +176,131 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     held = null;
   }
 
-  function putBackReel() { release(); }
+  const toWing = (point) => new THREE.Vector3(point.x - pose.x, point.y, point.z - pose.z);
 
   const api = {
-    get group() { return current.group; },
-    get pickables() { return current.pickables; },
-    get bounds() { return current.bounds; },
-    get obstacles() { return current.obstacles; },
-    get entry() { return current.entry; },
-    get stats() { return current.stats; },
-    /** Ouverture du vantail de cette salle (0 à 1). */
-    setDoorOpen(amount) { current.setDoorOpen(amount); },
-    /**
-     * Place la salle pour que sa porte (mur +x) coïncide avec la porte du labo en `door` ({ x, z } du labo, m) : la salle est tournée
-     * d'un quart de tour et s'étend derrière le mur du fond du labo (vers -z). Les deux salles partagent alors un seul repère.
-     */
-    setPose(door) {
-      pose = { x: door.x + plan.door.z, z: door.z - plan.room.maxX };
-      applyPose(current.group);
+    group,
+    /** Cibles de la visée sur ordinateur (volumes invisibles des salles affichées). */
+    get pickables() { return pickables; },
+    /** Cibles de la visée en VR : tout le groupe (le sol se vise pour s'y téléporter). */
+    get vrRoots() { return [group]; },
+    /** La salle où est Steve (rooms.mjs), ou null. */
+    get currentRoom() { return here.place === 'room' ? here.room : null; },
+    get plans() { return plans; },
+    get built() { return built; },
+    /** Change quand une salle est construite ou reconstruite (ses obstacles avec). */
+    get version() { return version; },
+    get stats() {
+      let drawCalls = corridor.stats.drawCalls; let devices = 0;
+      for (const made of Object.values(built)) { drawCalls += made.stats.drawCalls; devices += made.stats.devices; }
+      return { drawCalls, devices, rooms: Object.keys(built).length };
     },
-    /** Limites et obstacles de la salle dans le repère du labo (rectangles { minX, maxX, minZ, maxZ }). */
-    worldRects() {
-      const rect = (r) => ({ minX: pose.x - r.maxZ, maxX: pose.x - r.minZ, minZ: pose.z + r.minX, maxZ: pose.z + r.maxX });
-      return { bounds: rect(current.bounds), obstacles: current.obstacles.map(rect) };
-    },
-    get plan() { return plan; },
-    /** Équipement tenu en main : { id } ou null. */
-    get held() { return held ? { id: held.id, reel: !!held.reel } : null; },
 
-    /** Prend l'équipement visé (donnée de visée { id, where, u, x, z }). */
+    /** Pose l'aile : l'entrée du couloir au milieu du passage du labo `door` ({ x, z }, m, repère du labo). */
+    setPose(door) {
+      pose = { x: door.x, z: door.z };
+      group.position.set(pose.x, 0, pose.z);
+    },
+
+    /**
+     * Où Steve peut marcher (repère du labo), déjà réduit de `radius` : le couloir, chaque salle construite, et le seuil
+     * de chaque passage salle ↔ couloir ; plus les obstacles des salles. Le seuil labo ↔ couloir est celui du labo.
+     */
+    worldRects(radius = 0.3) {
+      const inset = (r) => ({ minX: r.minX + radius, maxX: r.maxX - radius, minZ: r.minZ + radius, maxZ: r.maxZ - radius });
+      const move = (r, dx, dz) => ({ minX: r.minX + dx + pose.x, maxX: r.maxX + dx + pose.x, minZ: r.minZ + dz + pose.z, maxZ: r.maxZ + dz + pose.z });
+      const c = corridorRect();
+      const areas = [inset(move(c, 0, 0))];
+      const obstacles = [];
+      const half = DOOR_OPENING.width / 2 - radius;
+      for (const room of ROOMS) {
+        const { dx, dz } = roomOffset(room);
+        const plan = plans[room.id];
+        areas.push(inset(move(plan.room, dx, dz)));
+        const wall = room.side < 0 ? c.minX : c.maxX;
+        areas.push(move({ minX: wall - radius - 0.2, maxX: wall + radius + 0.2, minZ: dz - half, maxZ: dz + half }, 0, 0));
+        const made = built[room.id];
+        if (made) for (const o of made.obstacles) obstacles.push(move(o, dx, dz));
+      }
+      const bounds = { minX: Math.min(...areas.map((a) => a.minX)), maxX: Math.max(...areas.map((a) => a.maxX)), minZ: Math.min(...areas.map((a) => a.minZ)), maxZ: 0 + pose.z };
+      return { bounds, areas, obstacles };
+    },
+
+    /**
+     * À chaque image : où est la tête (repère du labo) ? Construit la salle où l'on entre si besoin, n'affiche que ce qui se
+     * voit. @returns {{ place: string, room: object|null, labVisible: boolean, changed: boolean }}
+     */
+    update(head) {
+      const x = head.x - pose.x; const z = head.z - pose.z;
+      const next = { ...locate(x, z), z };
+      const changed = next.place !== here.place || (next.room && next.room.id) !== (here.room && here.room.id);
+      here = next;
+      group.visible = true;
+      if (here.place === 'room' && !built[here.room.id]) build(here.room.id);
+      if (here.place === 'corridor') for (const id of wanted()) if (!built[id] && queue === null) build(id);
+      if (changed || here.place === 'corridor') showRooms();
+      if (here.place !== 'lab') prebuild();
+      return { place: here.place, room: here.place === 'room' ? here.room : null, labVisible: here.place !== 'room', changed };
+    },
+
+    /** Lance la construction en arrière-plan (peu après l'entrée dans le labo). */
+    prebuild,
+
+    /** Masque toute l'aile (sortie du labo). */
+    hide() { group.visible = false; showRooms(); },
+
+    /**
+     * Point d'arrivée devant le passage d'une salle (repère du labo), tourné vers elle : côté couloir, ou juste après le
+     * seuil (`inside`). @returns {{ x: number, z: number, yaw: number }}
+     */
+    doorstep(id, inside = false) {
+      const room = ROOM_BY_ID[id];
+      const { dz } = roomOffset(room);
+      return { x: pose.x + room.side * (inside ? 2.8 : 0.6), z: pose.z + dz, yaw: room.side < 0 ? Math.PI / 2 : -Math.PI / 2 };
+    },
+
+    /** Rectangle d'une salle dans le repère du labo (vue de survol). */
+    rectOf(id) {
+      const r = roomRect(ROOM_BY_ID[id]);
+      return { minX: r.minX + pose.x, maxX: r.maxX + pose.x, minZ: r.minZ + pose.z, maxZ: r.maxZ + pose.z };
+    },
+
+    /** Rectangle du couloir dans le repère du labo. */
+    get corridorRect() {
+      const r = corridorRect();
+      return { minX: r.minX + pose.x, maxX: r.maxX + pose.x, minZ: r.minZ + pose.z, maxZ: r.maxZ + pose.z };
+    },
+
+    /** Objet tenu en main : { id, reel, furniture } ou null. */
+    get held() { return held ? { id: held.id || null, reel: !!held.reel, furniture: held.furniture || null } : null; },
+
+    /** Prend ce qui est visé (donnée de visée de `aim`). */
     take(hit) {
       if (held) return false;
-      if (hit.kind === 'reel') { // une bobine : on en prend un bout, la bobine reste sur le rack
-        held = { id: hit.id, from: plan, reel: true };
-        holdReel(hit.id);
-        return true;
-      }
+      if (hit.kind === 'reel') { held = { id: hit.id, reel: true, room: hit.room }; holdReel(hit.id); return true; }
+      if (hit.kind === 'labFurniture') { held = { furniture: hit.furniture }; holdFurniture(hit.furniture); return true; }
       if (hit.where === 'ceiling') { notify('fixed', { id: hit.id }); return false; }
+      const plan = plans[hit.room];
+      if (!plan) return false;
       const taken = takeFromPlan(plan, hit);
       if (!taken) { notify('full', { id: hit.id }); return false; }
-      held = { id: taken.id, from: plan };
-      hold(taken.id, null);
-      if (!taken.copy) rebuild(taken.plan);
+      held = { id: taken.id, room: hit.room, from: plan };
+      hold(taken.id);
+      if (!taken.copy) rebuild(hit.room, taken.plan);
       return true;
     },
 
     /**
-     * Steve quitte la salle avec ce qu'il tient. Un modèle de la simulation est rendu (l'identifiant du modèle) pour que le
-     * labo le prenne en main ; les autres équipements restent dans ses mains, pour être reposés dans la salle.
-     * @returns {{ ref: string }|{ cable: string }|null} le modèle ou le câble de la simulation à reprendre dans le labo, ou null
+     * Steve revient au labo avec ce qu'il tient. Ce qui existe dans la simulation lui est rendu pour que le labo le mette en
+     * main ; le reste reste dans ses mains, pour être reposé dans l'aile.
+     * @returns {{ ref: string }|{ cable: string }|{ furniture: string }|null}
      */
     takeForLab() {
       if (!held) return null;
-      if (held.reel) { // un câble de la simulation se branche ensuite dans le labo ; les autres restent dans les mains
-        if (!CABLES[held.id]) return null;
-        const cable = held.id;
+      if (held.furniture) { const furniture = held.furniture; release(); return { furniture }; }
+      if (held.reel) {
+        const cable = simCableOf(held.id);
+        if (!cable) return null;
         release();
         return { cable };
       }
@@ -147,64 +310,73 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       return { ref };
     },
 
-    /** Pose l'équipement tenu à `spot` ({ kind: 'rack', rack, u } ou { kind: 'floor', x, z }). */
-    place(spot) {
+    /** Pose l'équipement tenu à `spot` ({ kind: 'rack', rack, u } ou { kind: 'floor', x, z }) dans la salle `room`. */
+    place(spot, room) {
       if (!held) return false;
-      if (held.reel) { putBackReel(); return true; } // une bobine retourne sur son rack
-      const next = placeInPlan(plan, held.id, spot);
+      if (held.reel || held.furniture) { api.putBack(); return true; }
+      const plan = plans[room];
+      const next = plan && placeInPlan(plan, held.id, spot);
       if (!next) { notify('nofit', { id: held.id }); return false; }
       release();
-      rebuild(next);
+      rebuild(room, next);
       return true;
     },
 
-    /** Remet l'équipement tenu à l'endroit où il a été pris (une bobine retourne sur son rack). */
+    /** Remet l'objet tenu à l'endroit où il a été pris (une bobine retourne sur son étagère, un meuble dans sa salle). */
     putBack() {
       if (!held) return;
-      const from = held.from;
+      const { room, from } = held;
       release();
-      if (from !== plan) rebuild(from);
+      if (from && plans[room] !== from) rebuild(room, from);
     },
 
     /**
      * Ce que montre le rayon, d'après ses intersections (triées par distance).
-     * Mains vides : l'équipement visé (ou la porte). Mains pleines : le U de baie ou le point du sol visé,
-     * avec `fits` (l'équipement tient-il là ?) et `spot` (pour `place`).
-     * @param {Array} hits intersections du rayon avec la salle
-     * @param {{ reach: number, toLocal: (point: THREE.Vector3) => number[], toRoom: (point: THREE.Vector3) => THREE.Vector3 }} options
-     *   toLocal : point du monde → repère de cette salle ; toRoom : point du monde → repère du labo (téléportation en VR)
+     * Mains vides : ce qui est visé. Mains pleines (un équipement) : le U de baie ou le point du sol visé, avec `fits` et `spot`.
+     * @param {Array} hits intersections du rayon avec l'aile
+     * @param {{ reach: number, toRoom: (point: THREE.Vector3) => THREE.Vector3 }} options toRoom : monde → repère du labo
      */
-    aim(hits, { reach, toLocal, toRoom }) {
-      const list = hits.filter((hit) => hit.distance <= reach).map((hit) => ({ hit, data: dataOf(hit) })).filter((entry) => entry.data);
-      if (held && held.reel) return null; // une bobine ne se pose nulle part : clic ou F la remet
+    aim(hits, { reach, toRoom }) {
+      const list = hits.filter((hit) => hit.distance <= reach).map((hit) => ({ hit, data: dataOf(hit), room: roomOf(hit) })).filter((entry) => entry.data);
+      const local = (entry) => {
+        const made = built[entry.room];
+        return made ? made.group.worldToLocal(entry.hit.point.clone()).toArray() : toWing(toRoom(entry.hit.point)).toArray();
+      };
+      if (held && (held.reel || held.furniture)) { // rien à poser dans l'aile : un clic (ou F) le remet
+        const floor = list.find((entry) => entry.data.kind === 'floor');
+        return floor ? { kind: 'floor', point: toRoom(floor.hit.point), distance: floor.hit.distance } : null;
+      }
       if (held) {
         const target = list.find((entry) => entry.data.kind === 'rackBay' || entry.data.kind === 'annexFloor');
         if (!target) return null;
-        const point = toLocal(target.hit.point);
+        const point = local(target);
         const bay = target.data.kind === 'rackBay';
         const spot = bay ? { kind: 'rack', rack: target.data.rack, u: uAt(point[1]) } : { kind: 'floor', x: point[0], z: point[2] };
-        return { kind: bay ? 'rackBay' : 'annexFloor', rack: target.data.rack, u: spot.u, id: held.id, point, distance: target.hit.distance, spot, fits: placeInPlan(plan, held.id, spot) !== null };
+        return { kind: bay ? 'rackBay' : 'annexFloor', room: target.room, rack: target.data.rack, u: spot.u, id: held.id, point, distance: target.hit.distance, spot, fits: placeInPlan(plans[target.room], held.id, spot) !== null };
       }
-      const first = list[0];
-      if (!first) return null;
-      let { hit, data } = first;
-      if (data.kind === 'rackBay') {
+      let entry = list[0];
+      if (!entry) return null;
+      if (entry.data.kind === 'rackBay') {
         // Le volume de la baie enveloppe son contenu : on vise l'équipement de CETTE baie qui est derrière.
-        const inside = list.find((entry) => entry.data.kind === 'equipment' && entry.data.rack === data.rack);
-        if (!inside) return null;
-        ({ hit, data } = inside);
+        entry = list.find((other) => other.data.kind === 'equipment' && other.data.rack === entry.data.rack && other.room === entry.room);
+        if (!entry) return null;
       }
-      const point = toLocal(hit.point);
-      if (data.kind === 'annexDoor') return { kind: 'annexDoor', distance: hit.distance };
+      const { hit, data, room } = entry;
       if (data.kind === 'floor') return { kind: 'floor', point: toRoom(hit.point), distance: hit.distance }; // VR : se téléporter
-      if (data.kind === 'reel') return { kind: 'reel', id: data.id, where: data.where, point, distance: hit.distance };
-      if (data.kind === 'equipment') return { kind: 'equipment', id: data.id, where: data.where, rack: data.rack, u: data.u, x: data.x, z: data.z, point, distance: hit.distance };
+      if (data.kind === 'annexFloor') return null;
+      const point = local(entry);
+      if (data.kind === 'reel') return { kind: 'reel', id: data.id, room, where: data.where, point, distance: hit.distance };
+      if (data.kind === 'labFurniture') return { kind: 'labFurniture', furniture: data.furniture, room, point, distance: hit.distance };
+      if (data.kind === 'equipment') return { kind: 'equipment', id: data.id, room, where: data.where, rack: data.rack, u: data.u, x: data.x, z: data.z, point, distance: hit.distance };
       return null;
     },
 
     dispose() {
       release();
-      current.dispose();
+      if (shadowRoots && shadowed) shadowRoots.delete(shadowed);
+      for (const made of Object.values(built)) made.dispose();
+      corridor.dispose();
+      scene.remove(group);
     },
   };
   return api;

@@ -37,6 +37,7 @@ les polices du système.
 | Élément | Origine |
 |---|---|
 | Catalogue des équipements et câbles (`src/scripts/sim/catalog.mjs`) | modèles **génériques et fictifs** (« CX-24G », « RX-2G »…). Les vitesses sont les vitesses Ethernet normalisées ; les caractéristiques (capacité de commutation, débit de transfert) sont **calculées** à partir des ports, pas recopiées d'une fiche constructeur. Aucune marque. |
+| Équipements de l'aile des équipements (`src/scripts/render/equipment/brands.mjs`) | décor seulement (hors simulation) : **noms réels** de marques et de gammes (Cisco ISR 4331, Huawei S5735, Fortinet FortiGate…), écrits en texte, **sans logo** ni image de constructeur ; façades 3D simplifiées (nombre et type de ports, hauteur en U), aucune caractéristique recopiée d'une fiche constructeur. Rapportés au labo, ils deviennent un modèle fictif équivalent de `sim/catalog.mjs`. |
 | Portées et vitesses des câbles (Cat 5 à Cat 6a, fibre OM3) | valeurs usuelles des normes TIA/ISO (100 m en cuivre, 10 Gb/s sur 55 m en Cat 6, 300 m en OM3) |
 | Adresses MAC des scénarios | adresses « administrées localement » (préfixe `02:`), d'aucun constructeur |
 | Adresses IP | plages privées (RFC 1918) et réseau de documentation IPv6 `2001:db8::/32` (RFC 3849) |
@@ -527,3 +528,19 @@ diagnostic, éditeur, console, missions).
 30. « Relis tout le dossier `src/sim/` : vérifie que `npm test` passe, que les explications
     existent en français et en anglais, et que rien ne casse les contrats communs. »
 
+
+### Après S7 : aile des équipements (9 décembre 2026, Claude Opus 5.5)
+
+31. « alright what i wanna do is : the equipment room is gonna become equipment rooms , for each room we have a single
+    type of equipment (routers , switches , firewalls , cables and anything related to the lab ) for each room we need to
+    have sections of the most famous types for example for the routers room we have Huawei routers with all kinds , cisco
+    routers with all kinds (let's put at least 5 famous marks) and the same applies for each room make also a room for
+    furniture and remove the furniture wall in the lab when when you enter (just on the right when you enter the lab ) »
+    — précisions données ensuite : noms de marques réels sans logo, salles sans fil / serveurs / accès Internet en plus,
+    un couloir avec des passages, quatre modèles par marque.
+
+    Code, tests et documentation (`render/equipment/brands.mjs`, `rooms.mjs`, `corridor.mjs`, `annex.mjs`, `room.mjs`,
+    `lab.mjs`, `labHud.mjs`, `tests/rooms.test.mjs`, `docs/salle-equipements.md`) générés par Claude dans Claude Code à
+    partir de cette demande ; vérifiés par `npm test` (274 tests) et un essai dans un navigateur WebGPU. Les noms de
+    marques et de gammes sont ceux de produits réels, cités comme faits (aucun logo, aucune image de constructeur) ;
+    les façades 3D sont simplifiées.
