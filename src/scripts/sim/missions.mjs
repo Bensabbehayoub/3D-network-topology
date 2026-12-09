@@ -179,8 +179,8 @@ export const MISSIONS = Object.freeze([
     base: null, // réseau vide : tout est à construire
     title: { fr: 'Votre réseau, de zéro', en: 'Your own network, from scratch' },
     brief: {
-      fr: 'Le labo est vide. Installez d\'abord le mobilier (étagère « Mobilier » : baie, postes de travail), puis deux PC, un switch et un routeur (étagère « Équipements », les modèles de votre choix), chacun sur le bon meuble. Câblez-les prise par prise pour former deux réseaux, adressez-les et prouvez que les deux PC se joignent.',
-      en: 'The lab is empty. First install the furniture ("Furniture" shelf: rack, workstations), then two PCs, a switch and a router ("Equipment" shelf, any models), each on the right furniture. Cable them port by port into two networks, address them and prove both PCs reach each other.',
+      fr: 'Le labo est vide. Installez d\'abord le mobilier (salle du mobilier de l\'aile des équipements, au fond du labo : baie, postes de travail), puis deux PC, un switch et un routeur (étagère « Équipements », les modèles de votre choix), chacun sur le bon meuble. Câblez-les prise par prise pour former deux réseaux, adressez-les et prouvez que les deux PC se joignent.',
+      en: 'The lab is empty. First install the furniture (furniture room of the equipment wing, at the back of the lab: rack, workstations), then two PCs, a switch and a router ("Equipment" shelf, any models), each on the right furniture. Cable them port by port into two networks, address them and prove both PCs reach each other.',
     },
     tasks: [
       { text: { fr: 'Chaque équipement est installé sur un meuble (baie, poste de travail ou table)', en: 'Every device is installed on furniture (rack, workstation or bench)' },
@@ -205,7 +205,7 @@ export const MISSIONS = Object.freeze([
         } },
     ],
     hints: [
-      { fr: 'Étagère « Mobilier » : un clic prend une baie ou un poste de travail, un clic le pose (R : tourner). Étagère « Équipements » : un clic prend un modèle ; visez la baie (emplacement U en vert) ou le bureau et cliquez. Un clic sur un rouleau de câble le prend ; visez une prise, cliquez, puis la prise de l\'autre équipement.', en: '"Furniture" shelf: a click takes a rack or a workstation, a click places it (R: rotate). "Equipment" shelf: a click takes a model; aim at the rack (green U slot) or the desk and click. A click on a cable coil takes it; aim at a port, click, then the other device\'s port.' },
+      { fr: 'Salle du mobilier (passage au fond du labo, touche G) : un clic prend une baie ou un poste de travail, revenez au labo et un clic le pose (R : tourner). Étagère « Équipements » : un clic prend un modèle ; visez la baie (emplacement U en vert) ou le bureau et cliquez. Un clic sur un rouleau de câble le prend ; visez une prise, cliquez, puis la prise de l\'autre équipement.', en: 'Furniture room (passage at the back of the lab, G key): a click takes a rack or a workstation, walk back to the lab and a click places it (R: rotate). "Equipment" shelf: a click takes a model; aim at the rack (green U slot) or the desk and click. A click on a cable coil takes it; aim at a port, click, then the other device\'s port.' },
       { fr: 'Exemple : PC1 — SW1 — R1 — PC2. Le routeur a une interface dans chaque réseau ; chaque PC a pour passerelle l\'adresse du routeur de son côté.', en: 'Example: PC1 — SW1 — R1 — PC2. The router has one interface in each network; each PC uses its side\'s router address as gateway.' },
       { fr: 'Sur R1 : interface g0/0 · ip address 192.168.1.1 255.255.255.0 · interface g0/1 · ip address 192.168.2.1 255.255.255.0. Sur PC1 : netsh interface ip set address "eth0" static 192.168.1.10 255.255.255.0 192.168.1.1', en: 'On R1: interface g0/0 · ip address 192.168.1.1 255.255.255.0 · interface g0/1 · ip address 192.168.2.1 255.255.255.0. On PC1: netsh interface ip set address "eth0" static 192.168.1.10 255.255.255.0 192.168.1.1' },
     ],

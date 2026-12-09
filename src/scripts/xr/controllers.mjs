@@ -74,10 +74,10 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
       const build = app.labHud && app.labHud.build;
       if (aimed && aimed.kind === 'panel') { if (aimed.button) panel.press(aimed.button); return; }
       // Construire (labBuild.mjs) : les mains pleines, la gâchette pose, installe ou branche ;
-      // sur une étagère, elle prend un modèle, un meuble ou un câble.
+      // sur une étagère, elle prend un modèle ou un câble (les meubles : salle du mobilier, plus bas).
       if (build && render.lab && render.lab.inVR) {
         const labTarget = aimed ? aimed.aimed || null : null;
-        if (build.held || (labTarget && ['catalog', 'furnitureCatalog', 'cable'].includes(labTarget.kind))) {
+        if (build.held || (labTarget && ['catalog', 'cable'].includes(labTarget.kind))) {
           build.setVRTarget(labTarget);
           if (build.click(labTarget)) return;
         }
@@ -86,7 +86,9 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
       if (aimed.kind === 'floor') {
         render.lab.teleportVR(aimed.aimed.point);
       } else if (aimed.kind === 'annexDoor') {
-        render.lab.toggleEquipmentRoom(); // porte du labo ↔ salle des équipements
+        render.lab.toggleEquipmentRoom(); // passage du labo ↔ aile des équipements
+      } else if (aimed.kind === 'labFurniture') {
+        render.lab.carryToLab(aimed.aimed); // salle du mobilier : on revient au labo, le meuble en main
       } else if (aimed.kind === 'equipment') {
         // Équipement de la salle des baies : fiche seulement (pas de sélection de la simulation).
       } else if (aimed.kind === 'catalog') {
