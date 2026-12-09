@@ -1,7 +1,7 @@
 // Disposition des équipements 3D et règle des voyants (src/scripts/render/deviceLayout.mjs) : sans navigateur.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceLayout, portLedState, LED_COLORS, TYPE_ACCENTS } from '../render/deviceLayout.mjs';
+import { deviceLayout, portLedState, LED_COLORS, TYPE_ACCENTS, NEGOTIATION } from '../render/deviceLayout.mjs';
 import { MODELS, portNames } from '../sim/catalog.mjs';
 
 const ALL = Object.entries(MODELS).map(([id, model]) => ({ id, model, layout: deviceLayout({ type: model.type, model: id }) }));
@@ -98,4 +98,16 @@ test('voyants : l\'activité clignote au rythme du temps simulé, un port bloqu�
   assert.deepEqual([...blocked].sort(), ['amber', 'off'], 'err-disabled : orange clignotant');
   assert.equal(portLedState({ cabled: true, errDisabled: true, active: true }).act, 'off');
   for (const name of ['off', 'green', 'amber']) assert.match(LED_COLORS[name], /^#[0-9a-f]{6}$/);
+});
+
+test('voyants : un câble tout juste branché négocie (éteint), écoute (orange), puis prend la couleur du lien', () => {
+  const plugged = (ms, speed = 1000) => portLedState({ cabled: true, speed, pluggedFor: ms, active: true, simNow: 0 });
+  assert.deepEqual(plugged(0), { link: 'off', act: 'off' }, 'auto-négociation');
+  assert.deepEqual(plugged(NEGOTIATION.silent - 1), { link: 'off', act: 'off' });
+  assert.deepEqual(plugged(NEGOTIATION.silent), { link: 'amber', act: 'off' }, 'le port écoute avant de transmettre');
+  assert.equal(plugged(NEGOTIATION.listening).link, 'green', 'puis vert à 1 Gb/s');
+  assert.equal(plugged(NEGOTIATION.listening, 100).link, 'amber', 'ou orange à 100 Mb/s');
+  assert.equal(plugged(NEGOTIATION.listening).act, 'green', 'les trames passent');
+  assert.equal(portLedState({ cabled: true, speed: 1000 }).link, 'green', 'un câble déjà là est négocié');
+  assert.deepEqual(portLedState({ cabled: true, shutdown: true, pluggedFor: 5000 }), { link: 'off', act: 'off' }, 'port éteint : rien, négocié ou non');
 });
