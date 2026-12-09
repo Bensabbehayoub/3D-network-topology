@@ -43,6 +43,7 @@
 // vraies mains.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.mjs';
 import { createRope, stepRope } from './rope.mjs';
 import { planPick, planPlace, planPlug, planUnplug, planScrews, screwState, toolShare, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from './gestures.mjs';
 
@@ -79,7 +80,7 @@ const nailGeometry = () => once('g:nailOval', () => new THREE.SphereGeometry(1, 
  * bras sont à part (buildArm). side : -1 main gauche, 1 main droite (le pouce est du côté -x pour la droite).
  */
 function buildHand(side) {
-  const hand = new THREE.Group();
+  const hand = new THREE.Bone();
   // Paume : capsule aplatie, plus large côté doigts.
   const palm = new THREE.Mesh(once('g:palm', () => {
     const g = new THREE.CapsuleGeometry(0.03, 0.034, 6, 14);
@@ -97,11 +98,11 @@ function buildHand(side) {
   // Doigts : trois phalanges articulées, un ongle au bout.
   const fingers = FINGERS.map((spec) => {
     const joints = [];
-    let parent = new THREE.Group();
+    let parent = new THREE.Bone();
     parent.position.set(-side * spec.x, 0.002, spec.base);
     hand.add(parent);
     spec.lengths.forEach((length, i) => {
-      const joint = i === 0 ? parent : new THREE.Group();
+      const joint = i === 0 ? parent : new THREE.Bone();
       if (i > 0) { joint.position.z = -spec.lengths[i - 1]; parent.add(joint); }
       const radius = spec.radius * (1 - i * 0.08);
       joint.add(new THREE.Mesh(segmentGeometry(radius, length), SKIN()));
@@ -117,14 +118,14 @@ function buildHand(side) {
     return joints;
   });
   // Pouce : métacarpe et deux phalanges, sur le côté, tourné vers les doigts.
-  const thumbBase = new THREE.Group();
+  const thumbBase = new THREE.Bone();
   thumbBase.position.set(-side * 0.036, -0.006, -0.03);
   thumbBase.rotation.set(-0.25, -side * 0.75, side * 0.45);
   hand.add(thumbBase);
   const thumb = [];
   let parent = thumbBase;
   [0.034, 0.03, 0.024].forEach((length, i) => {
-    const joint = i === 0 ? thumbBase : new THREE.Group();
+    const joint = i === 0 ? thumbBase : new THREE.Bone();
     if (i > 0) { joint.position.z = -[0.034, 0.03][i - 1]; parent.add(joint); }
     const radius = 0.0115 - i * 0.0008;
     joint.add(new THREE.Mesh(segmentGeometry(radius, length), SKIN()));
@@ -146,7 +147,7 @@ function buildHand(side) {
  * dans la manche). Chacun est construit le long de +z depuis son origine ; createHands les oriente.
  */
 function buildArm() {
-  const fore = new THREE.Group();
+  const fore = new THREE.Bone();
   const skin = new THREE.Mesh(once('g:forearmSkin', () => new THREE.CylinderGeometry(0.023, 0.027, 0.09, 14).rotateX(Math.PI / 2).translate(0, 0, 0.045)), SKIN());
   skin.scale.set(1.15, 0.85, 1);
   const cuff = new THREE.Mesh(once('g:cuff', () => new THREE.TorusGeometry(0.037, 0.0055, 8, 20)), CUFF());
@@ -159,7 +160,7 @@ function buildArm() {
   elbow.position.z = FORE;
   fore.add(skin, cuff, sleeve, elbow);
   // Bras (coude → épaule) : il remonte vers l'épaule, souvent hors du champ de vision.
-  const upper = new THREE.Group();
+  const upper = new THREE.Bone();
   upper.add(new THREE.Mesh(once('g:upperSleeve', () => new THREE.CylinderGeometry(0.041, 0.047, UPPER, 16, 1).rotateX(Math.PI / 2).translate(0, 0, UPPER / 2)), SLEEVE()));
   for (const part of [fore, upper]) part.traverse((child) => { if (child.isMesh) { child.castShadow = false; child.renderOrder = 10; if (child.material === SLEEVE()) child.material.side = THREE.DoubleSide; } });
   return { fore, upper };
@@ -251,6 +252,57 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const RIGHT = new THREE.Vector3(1, 0, 0);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/**
+ * Une main, son avant-bras et son bras en UN maillage animé (« skinning » rigide) : chaque pièce
+ * (phalange, ongle, paume, manche, revers) est fusionnée avec les autres de même matière, et chacun de
+ * ses sommets suit l'os qui la portait. Le dessin passe de 27 appels par côté (une pièce = un appel)
+ * à 4 (un par matière) ; les os bougent exactement comme avant (bend, solveArm, track).
+ * `parent` : là où le maillage est accroché (le repère des bras), à sa pose de départ.
+ */
+function skinSide(data, parent) {
+  const roots = [data.hand, data.arm.fore, data.arm.upper];
+  const bones = [];
+  for (const root of roots) root.traverse((child) => { if (child.isBone) bones.push(child); });
+  parent.updateMatrixWorld(true);
+  const toParent = parent.matrixWorld.clone().invert();
+  const byMaterial = new Map();
+  const pieces = [];
+  for (const root of roots) {
+    root.traverse((child) => {
+      if (!child.isMesh || !child.parent || !child.parent.isBone) return;
+      const source = child.geometry;
+      const geometry = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'uv']) geometry.setAttribute(name, source.attributes[name].clone());
+      geometry.setIndex(source.index.clone());
+      geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toParent, child.matrixWorld));
+      const count = geometry.attributes.position.count;
+      const bone = bones.indexOf(child.parent);
+      const index = new Uint16Array(count * 4);
+      const weight = new Float32Array(count * 4);
+      for (let v = 0; v < count; v += 1) { index[v * 4] = bone; weight[v * 4] = 1; }
+      geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(index, 4));
+      geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weight, 4));
+      if (!byMaterial.has(child.material)) byMaterial.set(child.material, []);
+      byMaterial.get(child.material).push(geometry);
+      pieces.push(child);
+    });
+  }
+  for (const piece of pieces) piece.removeFromParent();
+  const materials = [...byMaterial.keys()];
+  const perMaterial = materials.map((m) => mergeGeometries(byMaterial.get(m), false));
+  const geometry = mergeGeometries(perMaterial, true); // un groupe (un appel de dessin) par matière
+  for (const list of byMaterial.values()) for (const g of list) g.dispose();
+  for (const g of perMaterial) g.dispose();
+  const mesh = new THREE.SkinnedMesh(geometry, materials);
+  mesh.name = data.side < 0 ? 'main-gauche' : 'main-droite';
+  mesh.frustumCulled = false; // les os bougent : sa boîte d'origine ne dit plus où il est
+  mesh.castShadow = false;
+  mesh.renderOrder = 10;
+  parent.add(mesh);
+  mesh.bind(new THREE.Skeleton(bones));
+  return mesh;
+}
+
 const CABLE_RADIUS = 0.0075; // rayon du câble en main (m)
 
 /** Tube de `segments` tronçons et `radial` côtés, dont on déplace les sommets à chaque image (shapeTube). */
@@ -331,6 +383,7 @@ export function createHands(camera, scene) {
     data.arm = buildArm();
     data.shoulder = new THREE.Vector3(...SHOULDER[data.side]);
     rig.add(data.hand, data.arm.fore, data.arm.upper);
+    data.skin = skinSide(data, rig);
   }
   const heldSlot = new THREE.Group(); // ce que Steve porte, devant lui, toujours horizontal
   const HELD_AT = new THREE.Vector3(0, -0.25, -0.55);
@@ -362,14 +415,11 @@ export function createHands(camera, scene) {
   // prise et revient au rouleau (on le déroule en marchant), et l'autre bout est la fiche en main.
   const coil = new THREE.Group();
   const coilGeometry = once('g:coilTurn', () => new THREE.TorusGeometry(0.058, 0.0075, 8, 32));
-  const turns = [0, 1, 2, 3].map((i) => {
-    const turn = new THREE.Mesh(coilGeometry, material('m:coilDefault', 0x4a8af4));
-    turn.position.set(i * 0.004 - 0.006, -i * 0.006, i * 0.007);
-    turn.rotation.z = i * 0.5;
-    turn.renderOrder = 10;
-    coil.add(turn);
-    return turn;
-  });
+  // Quatre spires, un seul maillage (un appel de dessin).
+  const turns = new THREE.Mesh(once('g:coil4', () => mergeGeometries([0, 1, 2, 3].map((i) => coilGeometry.clone()
+    .rotateZ(i * 0.5).translate(i * 0.004 - 0.006, -i * 0.006, i * 0.007)), false)), material('m:coilDefault', 0x4a8af4));
+  turns.renderOrder = 10;
+  coil.add(turns);
   coil.position.set(0.0, -0.075, -0.05); // pendu sous la paume, retenu par les doigts
   coil.visible = false;
   left.hand.add(coil);
@@ -734,7 +784,7 @@ export function createHands(camera, scene) {
     rig.position.set(0, 0, 0);
     for (const data of [left, right]) {
       const t = tracked[data.side];
-      data.hand.visible = data.arm.fore.visible = data.arm.upper.visible = !!t;
+      data.hand.visible = data.skin.visible = !!t;
       if (!t) continue;
       new THREE.Matrix4().multiplyMatrices(bodyInverse, t.matrix).decompose(data.hand.position, data.hand.quaternion, scratch);
       data.fingers.forEach((joints, f) => joints.forEach((joint, i) => { joint.rotation.x = -t.fingers[f][i]; }));
@@ -1009,7 +1059,7 @@ export function createHands(camera, scene) {
         applyTracked();
         placeHeldVR();
       } else {
-        for (const data of [left, right]) data.hand.visible = data.arm.fore.visible = data.arm.upper.visible = true;
+        for (const data of [left, right]) data.hand.visible = data.skin.visible = true;
         heldSlot.scale.set(1, 1, 1);
         animatePlug(dt);
         updatePosture(dt, ...gestureBend());
@@ -1227,7 +1277,7 @@ export function createHands(camera, scene) {
       }
       pose = 'cable';
       const jacket = material(`m:coil:${color}`, color, { roughness: 0.5 });
-      for (const turn of turns) turn.material = jacket;
+      turns.material = jacket;
       coil.visible = true;
       plug.visible = true;
       if (plugModel) plug.add(plugModel);

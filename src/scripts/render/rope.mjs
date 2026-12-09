@@ -24,9 +24,7 @@ const REWIND = 0.8; // m/s : le mou en trop revient sur le rouleau
 /** Mou qu'on laisse à un câble qui se déroule : 15 % de la distance et 50 cm. */
 export const slackFor = (span) => span * 1.15 + 0.5;
 
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const along = (p, dir, d) => [p[0] + dir[0] * d, p[1] + dir[1] * d, p[2] + dir[2] * d];
 
 /**
  * Nouvelle corde, droite, de `from` à `to`.
@@ -78,52 +76,58 @@ export function stepRope(rope, { from, to, fromDir = null, toDir = null, dt }) {
   const steps = Math.max(1, Math.ceil(Math.min(dt, 0.1) / MAX_STEP));
   const h = Math.min(dt, 0.1) / steps;
   const ground = rope.floor + rope.radius;
+  const { points, previous } = rope;
+  // Points tenus : les deux bouts, et le voisin de chacun dans sa direction de sortie (une fiche laisse
+  // partir le câble dans son axe). Tout se calcule sur place : aucune allocation par image (pas de
+  // ramasse-miettes en VR, où une pause se voit).
+  const fixedNext = !!fromDir && n > 2;
+  const fixedPrev = !!toDir && n > 2;
+  const pin = () => {
+    copy(points[0], from);
+    copy(points[n], to);
+    if (fixedNext) for (let c = 0; c < 3; c += 1) points[1][c] = from[c] + fromDir[c] * rest;
+    if (fixedPrev) for (let c = 0; c < 3; c += 1) points[n - 1][c] = to[c] + toDir[c] * rest;
+  };
+  const isFixed = (i) => i === 0 || i === n || (fixedNext && i === 1) || (fixedPrev && i === n - 1);
   for (let s = 0; s < steps; s += 1) {
     // Verlet : chaque point garde sa vitesse (amortie) et tombe.
     for (let i = 1; i < n; i += 1) {
-      const p = rope.points[i];
-      const q = rope.previous[i];
-      const onFloor = p[1] <= ground + 1e-4;
-      const keep = onFloor ? DAMPING * (1 - FLOOR_FRICTION) : DAMPING;
-      const v = [(p[0] - q[0]) * keep, (p[1] - q[1]) * DAMPING, (p[2] - q[2]) * keep];
-      rope.previous[i] = p.slice();
-      p[0] += v[0];
-      p[1] += v[1] - GRAVITY * h * h;
-      p[2] += v[2];
+      const p = points[i];
+      const q = previous[i];
+      const keep = p[1] <= ground + 1e-4 ? DAMPING * (1 - FLOOR_FRICTION) : DAMPING;
+      const vx = (p[0] - q[0]) * keep;
+      const vy = (p[1] - q[1]) * DAMPING;
+      const vz = (p[2] - q[2]) * keep;
+      copy(q, p);
+      p[0] += vx;
+      p[1] += vy - GRAVITY * h * h;
+      p[2] += vz;
     }
-    // Bouts tenus, et le point suivant dans l'axe de la fiche.
-    const pins = pinned(rope, from, to, fromDir, toDir, rest);
     for (let k = 0; k < ITERATIONS; k += 1) {
-      for (const [i, p] of pins) rope.points[i] = p.slice();
+      pin();
       for (let i = 0; i < n; i += 1) {
-        const a = rope.points[i];
-        const b = rope.points[i + 1];
-        const d = sub(b, a);
-        const l = Math.hypot(d[0], d[1], d[2]) || 1e-9;
-        const error = (l - rest) / l;
-        const fixedA = pins.has(i);
-        const fixedB = pins.has(i + 1);
+        const fixedA = isFixed(i);
+        const fixedB = isFixed(i + 1);
         if (fixedA && fixedB) continue;
+        const a = points[i];
+        const b = points[i + 1];
+        const dx = b[0] - a[0]; const dy = b[1] - a[1]; const dz = b[2] - a[2];
+        const l = Math.hypot(dx, dy, dz) || 1e-9;
+        const error = (l - rest) / l;
         const wa = fixedA ? 0 : fixedB ? 1 : 0.5;
         const wb = fixedB ? 0 : fixedA ? 1 : 0.5;
-        for (let c = 0; c < 3; c += 1) { a[c] += d[c] * error * wa; b[c] -= d[c] * error * wb; }
+        a[0] += dx * error * wa; a[1] += dy * error * wa; a[2] += dz * error * wa;
+        b[0] -= dx * error * wb; b[1] -= dy * error * wb; b[2] -= dz * error * wb;
       }
       // Le sol : la corde s'y pose, ne passe jamais dessous.
-      for (let i = 1; i < n; i += 1) if (rope.points[i][1] < ground) rope.points[i][1] = ground;
+      for (let i = 1; i < n; i += 1) if (points[i][1] < ground) points[i][1] = ground;
     }
-    for (const [i, p] of pins) rope.points[i] = p.slice();
+    pin();
   }
-  return rope.points;
+  return points;
 }
 
-/** Points tenus : les deux bouts, et le point voisin dans la direction de sortie s'il y en a une. */
-function pinned(rope, from, to, fromDir, toDir, rest) {
-  const n = rope.segments;
-  const pins = new Map([[0, from], [n, to]]);
-  if (fromDir && n > 2) pins.set(1, along(from, fromDir, rest));
-  if (toDir && n > 2) pins.set(n - 1, along(to, toDir, rest));
-  return pins;
-}
+const copy = (target, source) => { target[0] = source[0]; target[1] = source[1]; target[2] = source[2]; };
 
 /** Longueur réelle de la corde dessinée (somme de ses segments). */
 export function ropeLength(rope) {
