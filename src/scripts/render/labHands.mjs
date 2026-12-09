@@ -38,6 +38,7 @@
 // En VR (les manettes servent de mains) et en survol, elles sont masquées.
 
 import * as THREE from 'three';
+import { createRope, stepRope } from './rope.mjs';
 import { planPick, planPlace, planPlug, planUnplug, planScrews, screwState, toolShare, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from './gestures.mjs';
 
 const shared = new Map();
@@ -245,6 +246,66 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const RIGHT = new THREE.Vector3(1, 0, 0);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+const CABLE_RADIUS = 0.0075; // rayon du câble en main (m)
+
+/** Tube de `segments` tronçons et `radial` côtés, dont on déplace les sommets à chaque image (shapeTube). */
+function tubeGeometry(segments, radial) {
+  const ring = radial + 1;
+  const count = (segments + 1) * ring;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const uv = new Float32Array(count * 2);
+  const index = [];
+  for (let i = 0; i <= segments; i += 1) {
+    for (let j = 0; j <= radial; j += 1) { uv[(i * ring + j) * 2] = i / segments; uv[(i * ring + j) * 2 + 1] = j / radial; }
+    if (i === segments) continue;
+    for (let j = 0; j < radial; j += 1) {
+      const a = i * ring + j; const b = a + ring;
+      index.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  geometry.userData.tube = { segments, radial };
+  return geometry;
+}
+
+/**
+ * Place le tube le long des points de la corde : chaque anneau est perpendiculaire au câble, et
+ * tourne le moins possible d'un anneau au suivant (transport parallèle : le tube ne se vrille pas).
+ */
+function shapeTube(mesh, points, radius = CABLE_RADIUS) {
+  const { segments, radial } = mesh.geometry.userData.tube;
+  const position = mesh.geometry.attributes.position;
+  const normal = mesh.geometry.attributes.normal;
+  const tangent = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const other = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const at = (i) => points[Math.max(0, Math.min(points.length - 1, i))];
+  for (let i = 0; i <= segments; i += 1) {
+    const p = at(i);
+    const a = at(i - 1); const b = at(i + 1);
+    tangent.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+    if (i === 0) {
+      side.set(0, 1, 0);
+      if (Math.abs(side.dot(tangent)) > 0.9) side.set(1, 0, 0);
+    }
+    side.addScaledVector(tangent, -side.dot(tangent)).normalize();
+    other.crossVectors(tangent, side);
+    for (let j = 0; j <= radial; j += 1) {
+      const angle = (j / radial) * Math.PI * 2;
+      dir.copy(side).multiplyScalar(Math.cos(angle)).addScaledVector(other, Math.sin(angle));
+      const k = i * (radial + 1) + j;
+      position.setXYZ(k, p[0] + dir.x * radius, p[1] + dir.y * radius, p[2] + dir.z * radius);
+      normal.setXYZ(k, dir.x, dir.y, dir.z);
+    }
+  }
+  position.needsUpdate = true;
+  normal.needsUpdate = true;
+}
+
 /**
  * @param {THREE.Camera} camera
  * @param {THREE.Scene} scene
@@ -348,14 +409,11 @@ export function createHands(camera, scene) {
   const coilIn = new THREE.Vector3();
   const faceCamera = new THREE.Quaternion();
   const handQuat = new THREE.Quaternion();
-  /** Tube souple entre deux points (monde), qui pend un peu entre eux. */
-  function drape(mesh, from, to, sag) {
-    const mid = from.clone().lerp(to, 0.5);
-    mid.y -= Math.min(0.5, from.distanceTo(to) * sag);
-    const curve = new THREE.CatmullRomCurve3([from.clone(), from.clone().lerp(mid, 0.55), mid, to.clone().lerp(mid, 0.45), to.clone()]);
-    const old = mesh.geometry;
-    mesh.geometry = new THREE.TubeGeometry(curve, 28, 0.0075, 7, false);
-    old.dispose();
+  const plugAxis = new THREE.Vector3();
+  /** Avance la corde d'un câble (rope.mjs) et redessine son tube sur place. */
+  function swing(cord, from, to, dt, { fromDir = null, toDir = null } = {}) {
+    const points = stepRope(cord.rope, { from: from.toArray(), to: to.toArray(), fromDir: fromDir && fromDir.toArray(), toDir: toDir && toDir.toArray(), dt: dt / 1000 });
+    shapeTube(cord.mesh, points);
   }
 
   let pose = 'idle';
@@ -871,7 +929,7 @@ export function createHands(camera, scene) {
         if (plugging) { pinchPlug(); endPlug(); } // VR, survol : le branchement se fait sans geste
         driver.visible = false;
         if (hanging) hanging.mesh.visible = false;
-        if (lead) lead.visible = false;
+        if (lead) lead.mesh.visible = false;
         if (anchor) anchor.visible = false;
         return;
       }
@@ -890,8 +948,9 @@ export function createHands(camera, scene) {
         coil.localToWorld(coilOut.set(0.05, -0.04, 0.012));
         coil.localToWorld(coilIn.set(-0.05, -0.035, 0.012));
         plug.localToWorld(plugTail.set(0, 0, 0.055)); // le manchon de la fiche, côté câble
-        if (lead) { lead.visible = true; drape(lead, coilOut, plugTail, 0.35); }
-        if (hanging) { hanging.mesh.visible = true; drape(hanging.mesh, hanging.from, coilIn, 0.25); }
+        plugAxis.set(0, 0, 1).transformDirection(plug.matrixWorld); // le câble sort de la fiche dans son axe
+        if (lead) { lead.mesh.visible = true; swing(lead, coilOut, plugTail, dt, { toDir: plugAxis }); }
+        if (hanging) { hanging.mesh.visible = true; swing(hanging, hanging.from, coilIn, dt, { fromDir: hanging.out }); }
         if (anchor) anchor.visible = true;
       }
     },
@@ -1060,7 +1119,7 @@ export function createHands(camera, scene) {
       pinchPlug();
       while (plug.children.length) plug.remove(plug.children[0]);
       if (hanging) { hanging.mesh.removeFromParent(); hanging.mesh.geometry.dispose(); hanging = null; }
-      if (lead) { lead.removeFromParent(); lead.geometry.dispose(); lead = null; }
+      if (lead) { lead.mesh.removeFromParent(); lead.mesh.geometry.dispose(); lead = null; }
       if (anchor) { anchor.removeFromParent(); anchor = null; }
       cableColor = color || null;
       if (!color) {
@@ -1075,15 +1134,20 @@ export function createHands(camera, scene) {
       coil.visible = true;
       plug.visible = true;
       if (plugModel) plug.add(plugModel);
-      const cord = () => {
-        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), jacket);
+      const cord = (segments) => {
+        const mesh = new THREE.Mesh(tubeGeometry(segments, 7), jacket);
         mesh.userData.cctvExclude = true;
         mesh.frustumCulled = false;
         mesh.renderOrder = 10;
+        mesh.visible = false;
         scene.add(mesh);
         return mesh;
       };
-      lead = cord();
+      // Le cordon du rouleau à la fiche : une longueur fixe, qui pend et se balance.
+      rig.updateMatrixWorld(true);
+      coil.localToWorld(coilOut.set(0.05, -0.04, 0.012));
+      plug.localToWorld(plugTail.set(0, 0, 0.055));
+      lead = { mesh: cord(14), rope: createRope({ from: coilOut.toArray(), to: plugTail.toArray(), length: 0.42, segments: 14, radius: CABLE_RADIUS }) };
       if (from && out && plugModel) {
         anchor = new THREE.Group();
         anchor.userData.cctvExclude = true;
@@ -1092,8 +1156,16 @@ export function createHands(camera, scene) {
         anchor.quaternion.copy(plugQuat(out));
         scene.add(anchor);
       }
-      // Le câble part du manchon de la fiche branchée (ou de la prise, sans fiche).
-      if (from) hanging = { mesh: cord(), from: out ? from.clone().addScaledVector(out.clone().normalize(), 0.055) : from.clone() };
+      // Le câble part du manchon de la fiche branchée (ou de la prise, sans fiche), dans son axe, et
+      // revient au rouleau : il se déroule quand Steve s'éloigne, traîne au sol quand il revient.
+      if (from) {
+        const start = out ? from.clone().addScaledVector(out.clone().normalize(), 0.055) : from.clone();
+        coil.localToWorld(coilIn.set(-0.05, -0.035, 0.012));
+        hanging = {
+          mesh: cord(40), from: start, out: out ? out.clone().normalize() : null,
+          rope: createRope({ from: start.toArray(), to: coilIn.toArray(), length: start.distanceTo(coilIn) + 0.45, segments: 40, radius: CABLE_RADIUS, payout: true }),
+        };
+      }
     },
     /** Rien en main. */
     clear() {

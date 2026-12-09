@@ -183,18 +183,26 @@ export function deviceLayout(def) {
   };
 }
 
+/** Durées (ms réelles depuis le branchement) : auto-négociation (voyant éteint), puis écoute (orange fixe). */
+export const NEGOTIATION = Object.freeze({ silent: 900, listening: 2400 });
+
 /**
  * État des deux voyants d'un port, comme sur un vrai switch :
  *   - lien : éteint sans câble ou port éteint (shutdown) ; vert à 1 Gb/s et plus, orange
  *     en dessous (100 Mb/s : la carte ou le câble bride le lien) ; orange clignotant si le
  *     port est bloqué (err-disabled, sécurité de port) ;
- *   - activité : vert qui clignote pendant qu'une trame passe.
+ *   - activité : vert qui clignote pendant qu'une trame passe ;
+ *   - un câble qu'on VIENT de brancher (`pluggedFor`, ms réelles) : rien pendant l'auto-négociation
+ *     (les deux cartes s'accordent sur la vitesse et le duplex, NEGOTIATION.silent), puis orange fixe
+ *     pendant que le port écoute avant de transmettre (NEGOTIATION.listening), puis la couleur du lien.
  * `simNow` (temps simulé) rythme l'activité : en pause, le voyant se fige. `realNow` rythme
  * le clignotement d'un port bloqué, visible même en pause.
  * @returns {{ link: 'off'|'green'|'amber', act: 'off'|'green' }}
  */
-export function portLedState({ cabled = false, shutdown = false, errDisabled = false, speed = 1000, active = false, simNow = 0, realNow = 0 } = {}) {
+export function portLedState({ cabled = false, shutdown = false, errDisabled = false, speed = 1000, active = false, simNow = 0, realNow = 0, pluggedFor = Infinity } = {}) {
   if (!cabled || shutdown) return { link: 'off', act: 'off' };
+  if (pluggedFor < NEGOTIATION.silent) return { link: 'off', act: 'off' };
+  if (pluggedFor < NEGOTIATION.listening) return { link: 'amber', act: 'off' };
   if (errDisabled) return { link: Math.floor(realNow / 450) % 2 === 0 ? 'amber' : 'off', act: 'off' };
   return {
     link: speed >= 1000 ? 'green' : 'amber',
