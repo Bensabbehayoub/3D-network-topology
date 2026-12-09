@@ -74,6 +74,9 @@ pilotées par le casque (`src/scripts/xr/vrHands.mjs`, lu à chaque image dans l
 - Les gestes animés de l'écran (pas, posture, vissage, branchement) laissent la place aux vraies mains : en VR,
   c'est l'utilisateur qui bouge ; la vibration marque la butée, les vis et le clic.
 - Les rayons restent : ce sont eux qui visent.
+- Coût : chaque main (avec son bras) est un seul maillage animé, 4 appels de dessin par côté et par œil ; le
+  câble souple ne crée rien à chaque image (pas de pause du ramasse-miettes). Mesure :
+  `node src/assets/models/tools/hands-perf.mjs` (voir [laboratoire.md](laboratoire.md), « Fluidité des mains »).
 
 ## Vérification (`docs/tests-appareils.md`)
 

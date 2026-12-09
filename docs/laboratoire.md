@@ -96,7 +96,7 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
 - Les durées s'allongent avec la distance et le poids (un serveur se porte plus lentement qu'un petit routeur), et
   en marchant l'objet porté suit les mains avec un léger retard.
 
-Code : `src/scripts/render/gestures.mjs` (gestes en images clés : prendre, poser, brancher, débrancher, visser ;
+Code : `src/assets/models/tools/hands-perf.mjs` (mesure de fluidité), `src/scripts/render/gestures.mjs` (gestes en images clés : prendre, poser, brancher, débrancher, visser ;
 calcul du bras, moments où le corps se penche et avance), `src/scripts/render/labHands.mjs` (corps, posture, mains et bras), `src/scripts/render/lab.mjs` (la posture
 appliquée à la caméra, `portFrame` : point et direction de sortie d'une prise, `openRackSlot` : plaques
 d'obturation retirées), `src/scripts/render/labLayout.mjs` (`canMount` : U libres, profondeur),
@@ -129,6 +129,27 @@ mission « Votre réseau, de zéro » partent d'une salle vide : mobilier, puis 
 
 Le **mode classique** n'est pas touché : il garde le schéma logique (qui est relié à qui) ; un câble branché dans
 la salle y apparaît aussitôt, un équipement ajouté dans la salle y prend une place libre près de son meuble.
+
+### Fluidité des mains
+
+Un casque autonome a 13,9 ms par image (72 Hz), dessine chaque objet une fois par œil et calcule environ trois fois
+moins vite qu'un PC. Les mains sont donc faites pour coûter peu :
+
+- **Une main = un maillage** : main, avant-bras et bras d'un côté sont fusionnés en un seul maillage animé
+  (« skinning » rigide : chaque sommet suit l'os de sa phalange, de son avant-bras…), avec un groupe par matière
+  (peau, ongles, manche, revers). 8 appels de dessin pour les deux mains au lieu de 54 ; les os bougent comme avant.
+  Les quatre spires du rouleau ne font qu'un maillage.
+- **Rien d'alloué à chaque image** pour le câble : la corde (`rope.mjs`) et son tube se recalculent sur place (pas
+  de pause du ramasse-miettes, qui se verrait dans un casque).
+
+Mesure (`node src/assets/models/tools/hands-perf.mjs` : Chrome sans écran, 240 images par situation, budget
+1 ms de calcul et 14 maillages visibles ; code de sortie 1 au-delà) :
+
+| Situation | Calcul des mains (avant → après) | Appels de dessin de l'image | Maillages des mains visibles |
+| --- | --- | --- | --- |
+| Mains vides | 0,43 → 0,2 ms | 253 → 218 | 54 → 2 |
+| Câble en main | 0,81 → 0,5 ms | 261 → 223 | 61 → 6 |
+| Routeur en main | 0,58 → 0,3 ms | 261 → 226 | 62 → 10 |
 
 ## 3. Les équipements et leurs modèles
 

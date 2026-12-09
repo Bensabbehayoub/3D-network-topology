@@ -75,3 +75,17 @@ test('corde : après une téléportation, elle repart en arc au lieu de s\'étir
   assert.ok(rope.length >= 6, 'déroulée jusqu\'à la nouvelle place');
   assert.ok(rope.points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])), 'stable');
 });
+
+test('corde : calculée sur place, sans nouveaux tableaux à chaque image (pas de ramasse-miettes en VR)', () => {
+  const from = [0, 1, 0];
+  const to = [1.2, 1.1, 0.2];
+  const rope = createRope({ from, to, length: 2, segments: 30, payout: true });
+  settle(rope, { from, to, fromDir: [0, 0, 1] }, 0.5);
+  const points = rope.points;
+  const first = points[5];
+  const before = rope.previous[5];
+  for (let i = 0; i < 120; i += 1) stepRope(rope, { from, to: [1.2 + Math.sin(i / 20) * 0.1, 1.1, 0.2], fromDir: [0, 0, 1], toDir: [0, 1, 0], dt: 1 / 72 });
+  assert.equal(rope.points, points, 'le même tableau de points');
+  assert.equal(rope.points[5], first, 'les mêmes points, déplacés');
+  assert.equal(rope.previous[5], before);
+});
