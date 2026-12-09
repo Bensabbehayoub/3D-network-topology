@@ -29,6 +29,8 @@ Ce document est la **fiche de test** : la remplir sur chaque appareil, noter « 
 | 12 | Changement de langue FR / EN | | | |
 | 13 | Installation de la PWA, ouverture depuis l'écran d'accueil | | | |
 | 14 | Mode avion après une première visite : l'application se recharge | | | |
+| 15 | Panneau « Technologies » après une session VR : suivi des mains (nombre de mains vues) | | | |
+| 16 | Panneau « Technologies » après une session VR : vibration des manettes, fonctions accordées | | | |
 
 ## Problèmes trouvés et corrections
 

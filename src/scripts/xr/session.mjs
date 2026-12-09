@@ -14,6 +14,7 @@ import { isVRSupported } from './support.mjs';
 import { openVR } from './gpuBridge.mjs';
 import { combinePanels, createVRInfoPanel } from './vrInfoPanel.mjs';
 import { createVRConsole } from './vrConsole.mjs';
+import { watchSession, rememberCapabilities } from './features.mjs';
 
 registerStrings({
   fr: {
@@ -60,10 +61,13 @@ export function initVRSession(app, slot) {
   }
 
   let opened = null; // { session, mode, rig, end }
+  let stopWatching = null; // suivi des fonctions WebXR réellement fournies (panneau « Technologies »)
   let infoPanel = null;
   let vrConsole = null;
   function onStart() {
     saved = { position: render.camera.position.clone(), quaternion: render.camera.quaternion.clone() };
+    // Ce que le casque fournit vraiment (mains suivies, vibration…) : gardé après la sortie de VR.
+    stopWatching = watchSession(opened.session, opened.mode, (seen) => { app.xr.observed = seen; rememberCapabilities(seen); });
     render.controls.enabled = false;
     // En VR, Steve est dans le laboratoire, à l'échelle réelle (src/scripts/render/lab.mjs).
     if (render.lab) render.lab.enterVR();
@@ -84,6 +88,8 @@ export function initVRSession(app, slot) {
   function onEnd() {
     session = null;
     app.xr.session = null;
+    if (stopWatching) stopWatching();
+    stopWatching = null;
     if (controllers) controllers.dispose();
     controllers = null;
     if (panel) {

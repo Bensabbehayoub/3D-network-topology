@@ -5,10 +5,12 @@
 
 import { isVRSupported } from './support.mjs';
 import { initVRSession } from './session.mjs';
+import { recallCapabilities } from './features.mjs';
 
 export async function initXR(app) {
   const slot = document.getElementById('xr-slot');
-  app.xr = { supported: false, session: null };
+  // observed : ce qu'a fourni la dernière session VR, gardé d'une visite à l'autre (panneau « Technologies »).
+  app.xr = { supported: false, session: null, observed: recallCapabilities() };
   // La VR fonctionne avec les deux moteurs, WebGPU compris (src/scripts/xr/gpuBridge.mjs).
   app.xr.supported = await isVRSupported();
   initVRSession(app, slot);
