@@ -52,6 +52,7 @@ export const GEO = {
   sfpSlot: () => shared('g:sfpSlot', () => new THREE.BoxGeometry(0.084, 0.022, 0.018)),
   led: () => shared('g:led', () => new THREE.BoxGeometry(0.016, 0.011, 0.008)),
   screw: () => shared('g:screw', () => new THREE.CylinderGeometry(0.012, 0.012, 0.01, 10).rotateX(Math.PI / 2)),
+  screwSlot: () => shared('g:screwSlot', () => new THREE.BoxGeometry(0.017, 0.0034, 0.003)),
   foot: () => shared('g:foot', () => new THREE.CylinderGeometry(0.035, 0.035, 0.02, 12)),
   unit: () => shared('g:unit', () => new THREE.BoxGeometry(1, 1, 1)),
   plane: () => shared('g:plane', () => new THREE.PlaneGeometry(1, 1)),
@@ -297,8 +298,17 @@ function buildAppliance(layout, def) {
       const x = side * (width / 2 - 0.03);
       group.add(block(MAT.chassis(), [0.06, height, 0.012], [x, height / 2, depth / 2 - 0.004]));
       for (const y of [height * 0.28, height * 0.72]) {
-        const screw = new THREE.Mesh(GEO.screw(), MAT.silver());
+        // Vis à tête cruciforme : on la voit tourner quand Steve la serre (labHands.mjs, `userData.screw`).
+        const screw = new THREE.Group();
+        screw.add(new THREE.Mesh(GEO.screw(), MAT.silver()));
+        for (const turn of [0, Math.PI / 2]) {
+          const slot = new THREE.Mesh(GEO.screwSlot(), MAT.jack());
+          slot.position.z = 0.0042;
+          slot.rotation.z = turn;
+          screw.add(slot);
+        }
         screw.position.set(x, y, depth / 2 + 0.004);
+        screw.userData.screw = true;
         group.add(screw);
       }
     }
@@ -471,6 +481,9 @@ export function buildDeviceModel(def) {
     : layout.form === 'rack2u' ? buildServer(layout)
       : buildAppliance(layout, def);
   const leds = buildLeds(group, layout);
+  // Équipement en main (`looseScrews`) : ses vis restent des pièces à part, que Steve serre une à une
+  // en l'installant dans une baie (labHands.mjs). Installé, elles sont fusionnées avec le reste.
+  if (def.looseScrews) group.traverse((child) => { if (child.userData.screw) child.userData.keep = true; });
   // Une vingtaine de pièces fixes → un maillage par matériau (voyants et prises restent instanciés).
   mergeStatic(group);
   let root = group;
