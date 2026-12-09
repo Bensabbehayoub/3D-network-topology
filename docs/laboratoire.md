@@ -204,3 +204,22 @@ Tests : `src/scripts/tests/lab.test.mjs`, `src/scripts/tests/labLayout.test.mjs`
   ports et leurs voyants se lisent à un mètre.
 - **Des raccourcis de commandes** sur le pupitre : taper au clavier 3D est lent, les commandes courantes du système
   de l'équipement sont proposées en un geste.
+
+## Plan 2D
+
+On peut dessiner son réseau vu de dessus, puis l'installer dans la salle. La fenêtre s'ouvre par le bouton **« Plan 2D »** de la barre, ou par
+**la table à dessin** dans le coin à gauche de l'entrée (ci-dessous).
+
+- La **palette** montre chaque modèle avec son image (vue du modèle 3D, `src/assets/devices/`) : un clic l'ajoute ; on le glisse sur la grille (une case = 1,75 m, pour que les meubles ne se chevauchent pas).
+- **Relier**, puis deux clics, branche un câble du type choisi. **Supprimer** retire l'équipement ou le câble choisi ; **Annuler** revient en arrière.
+- **Lancer un ping** : installe le plan s'il a changé (en donnant les adresses qui manquent), puis montre les paquets qui avancent sur les câbles du plan ; **Pause** et **Pas à pas**.
+- **Appliquer dans la salle** : rien d'autre ne change la salle avant. Le plan devient un brouillon de l'onglet Construire (historique, enregistrement, export).
+  Si un équipement a été ajouté, retiré ou déplacé, les meubles sont réaménagés d'après le plan ; si seuls les câbles ont changé, ils restent en place.
+  Un brouillon enregistré qui n'était pas ouvert est d'abord rangé dans « Mes réseaux enregistrés ».
+
+En haut du plan : le fond de la salle ; en bas : l'entrée.
+
+**La table à dessin** (aussi en VR) porte le plan et ses boutons, sans fenêtre : on vise un bouton ou le plan et on clique (gâchette, ou pincement avec le suivi
+des mains). Toucher un équipement le prend, toucher une case l'y pose ; **Relier** puis deux équipements pose un câble Cat 6 ; **Appliquer** l'installe.
+**+ PC, Serveur…** montre les modèles du type en images ; **▶ Lancer un ping** part de l'équipement touché (sinon le premier) et les paquets avancent sur la table.
+Code : `sim/plan2d.mjs` (grille, application, testé), `render/planDrawing.mjs` (dessin), `ui/plan2d.mjs` (fenêtre), `render/planBoard.mjs` (table, testée).

@@ -39,6 +39,7 @@ registerStrings({
     'lab.deviceTouch': 'Boutons « Console » et « Choisir »',
     'lab.deviceNoConsole': 'Clic : sélectionner · pas de console (non administrable)',
     'lab.catalog': 'Clic : le prendre en main, puis l\'installer sur un meuble (baie, bureau ou table)',
+    'lab.planBoard': 'Visez un bouton ou le plan, puis cliquez (gâchette ou pincement en VR)',
     'lab.labFurniture': 'Clic : le prendre · E : l\'emporter dans le labo pour l\'y poser (R : tourner)',
     'lab.furnitureCarried': '{name} dans vos mains : posez-le dans le labo (R : tourner).',
     'lab.furniture': 'Meuble',
@@ -92,6 +93,7 @@ registerStrings({
     'lab.deviceTouch': '"Console" and "Choose" buttons',
     'lab.deviceNoConsole': 'Click: select · no console (unmanaged)',
     'lab.catalog': 'Click: take it in hand, then install it on a piece of furniture (rack, desk or bench)',
+    'lab.planBoard': 'Aim at a button or the plan, then click (trigger or pinch in VR)',
     'lab.labFurniture': 'Click: take it · E: carry it to the lab to place it there (R: rotate)',
     'lab.furnitureCarried': '{name} in your hands: place it in the lab (R: rotate).',
     'lab.furniture': 'Furniture',
@@ -164,7 +166,8 @@ export function initLabHud(app) {
   const fillRoomPick = () => roomPick.replaceChildren(el('option', { value: '' }, t('lab.roomPick')),
     ...ROOMS.map((room) => el('option', { value: room.id }, localize(room.title))));
   fillRoomPick();
-  const bar = el('div', { class: 'lab-bar' }, roomPick, roomButton, modeButton, viewButton);
+  const planButton = el('button', { type: 'button', class: 'btn', id: 'lab-plan', onclick: () => app.plan2d.open() }, t('plan.open'));
+  const bar = el('div', { class: 'lab-bar' }, planButton, roomPick, roomButton, modeButton, viewButton);
   const touchButtons = el('div', { class: 'lab-touch-actions' },
     el('button', { type: 'button', class: 'btn btn-primary', id: 'lab-touch-console', onclick: () => act('console') }, t('lab.console')),
     el('button', { type: 'button', class: 'btn', id: 'lab-touch-select', onclick: () => act('select') }, t('lab.select')),
@@ -190,6 +193,8 @@ export function initLabHud(app) {
       return;
     }
     if (!target) { card.hidden = true; return; }
+    // La table à dessin se lit elle-même : une fiche par-dessus la cacherait.
+    if (target.kind === 'planBoard') { card.hidden = true; return; }
     let title = ''; let lines = []; let hint = '';
     if (target.kind === 'device') {
       const def = sim.scenario.devices.find((d) => d.id === target.id);
@@ -201,6 +206,9 @@ export function initLabHud(app) {
       title = `${def.name} — ${t(TYPE_KEYS[def.type] || 'info.type.host')}`;
       lines = [model ? model.name : '', model && (def.type !== 'switch' || model.os) && system ? t('lab.os', { os: system.name, dialect: system.dialect.toUpperCase() }) : '', ips.slice(0, 3).join(' · ')];
       hint = !hasConsole(def) ? t('lab.deviceNoConsole') : touch ? t('lab.deviceTouch') : t('lab.device');
+    } else if (target.kind === 'planBoard') {
+      title = t('plan.title');
+      hint = t('lab.planBoard');
     } else if (target.kind === 'catalog') {
       const model = MODELS[target.model];
       title = model.name;
@@ -432,6 +440,8 @@ export function initLabHud(app) {
       toast(t('lab.equipmentCarried', { name: MODELS[carried.ref].name }));
     }
   });
+  // « Appliquer » sur la table à dessin du labo.
+  lab.onPlan((from, drawn, run) => (run ? app.plan2d.ping(from, drawn, run.from, run.to) : app.plan2d.install(from, drawn)));
   lab.onNotice((code) => toast(t(`lab.notice.${code}`)));
   lab.onRoom(() => { paintRoom(); paintCard(lab.target); });
   paintMode(lab.active ? lab.mode : null); // libellé du bouton dès l'ouverture (mode classique avec ?classique)
@@ -441,6 +451,7 @@ export function initLabHud(app) {
     resume.textContent = t('lab.resume');
     paintPoster();
     fillRoomPick();
+    planButton.textContent = t('plan.open');
     paintCard(lab.target);
   });
   // L'application s'ouvre dans le laboratoire, sauf avec `?classique` (ou `?classic`) dans l'adresse.
