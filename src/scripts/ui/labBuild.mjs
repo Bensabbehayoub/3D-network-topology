@@ -430,6 +430,7 @@ export function initLabBuild(app) {
    * ici ; sinon l'interface du labo fait le geste habituel (sélectionner, console…).
    */
   function click(target) {
+    if (lab.inputPaused) return true;
     if (held) return place(target);
     if (!target) return false;
     if (target.kind === 'catalog') { takeNewDevice(target.type, target.model, target.object); return true; }
@@ -438,7 +439,7 @@ export function initLabBuild(app) {
   }
 
   window.addEventListener('keydown', (event) => {
-    if (!lab.active || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!lab.active || lab.inputPaused || event.ctrlKey || event.metaKey || event.altKey) return;
     const el = event.target;
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
     if (event.code === 'KeyF') {
@@ -450,6 +451,7 @@ export function initLabBuild(app) {
 
   return {
     get held() { return held; },
+    get busy() { return busy; },
     /** Prend en main un nouvel équipement du catalogue de la simulation (apporté de l'aile des équipements). */
     takeNew(type, model) { takeNewDevice(type, model); },
     /** Prend en main un câble du catalogue de la simulation (apporté de l'aile des équipements). */

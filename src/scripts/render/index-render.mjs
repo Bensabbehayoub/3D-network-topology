@@ -88,9 +88,13 @@ export async function initRender({ container, sim }) {
   const devices = new Map(); // id -> { def, object, ring, label }
   const linkMeshes = new Map(); // id du lien -> câble 3D
   const frameCallbacks = new Set();
+  const afterFrameCallbacks = new Set();
   let loopTick = null;
   let lastTime = null;
-  const mainLoop = (time) => render.runFrame(time, () => renderer.render(scene, camera));
+  const mainLoop = (time) => render.runFrame(time, () => {
+    // Le panneau CCTV opaque remplit le canevas ; sa passe remplace l'image masquée, sans arrêter la simulation.
+    if (!render.surveillance?.panel?.coversScene) renderer.render(scene, camera);
+  });
   const ringGeometry = new THREE.RingGeometry(1.05, 1.25, 40);
   ringGeometry.rotateX(-Math.PI / 2);
   const factory = createDeviceFactory();
@@ -213,6 +217,7 @@ export async function initRender({ container, sim }) {
       ring.position.y = 0.03;
       ring.visible = false;
       ring.raycast = () => {};
+      ring.userData.cctvExclude = true;
       object.add(ring);
       const entry = { def, object, ring, label: null };
       entry.label = createLabel(labelLines(def), { size: labelSize });
@@ -442,6 +447,11 @@ export async function initRender({ container, sim }) {
       frameCallbacks.add(callback);
       return () => frameCallbacks.delete(callback);
     },
+    /** Présentation GPU après l'image principale (CCTV), jamais dans une passe XR. */
+    onAfterFrame(callback) {
+      afterFrameCallbacks.add(callback);
+      return () => afterFrameCallbacks.delete(callback);
+    },
     /** Lance la boucle : `tick(dtMs)` fait avancer la simulation, puis l'image est dessinée. */
     start(tick) {
       loopTick = tick;
@@ -464,6 +474,7 @@ export async function initRender({ container, sim }) {
       if (!render.isPresenting() && !render.manualCamera) controls.update();
       trackShadows(dt);
       draw();
+      for (const callback of afterFrameCallbacks) callback();
     },
     /** Suspend / reprend la boucle normale (le pont VR prend le relais pendant la session). */
     pauseLoop() { renderer.setAnimationLoop(null); },
@@ -537,6 +548,8 @@ export async function initRender({ container, sim }) {
   try {
     const { createLab } = await import('./lab.mjs');
     render.lab = createLab(render, sim);
+    const { createCameraSystem } = await import('./surveillance/cameraSystem.mjs');
+    render.surveillance = createCameraSystem(render);
   } catch (error) {
     console.warn('[rendu] laboratoire indisponible', error.message || error);
   }

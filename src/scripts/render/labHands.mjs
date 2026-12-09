@@ -161,6 +161,7 @@ const ease = (t) => 1 - (1 - t) ** 3;
  */
 export function createHands(camera, scene) {
   const rig = new THREE.Group();
+  rig.userData.cctvExclude = true;
   rig.name = 'mains';
   rig.visible = false;
   camera.add(rig);
@@ -403,6 +404,7 @@ export function createHands(camera, scene) {
       if (plugModel) plug.add(plugModel);
       const cord = () => {
         const mesh = new THREE.Mesh(new THREE.BufferGeometry(), jacket);
+        mesh.userData.cctvExclude = true;
         mesh.frustumCulled = false;
         mesh.renderOrder = 10;
         scene.add(mesh);
