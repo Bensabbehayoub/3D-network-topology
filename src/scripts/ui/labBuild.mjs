@@ -1,7 +1,7 @@
 // Construire le laboratoire à la main : Steve prend, porte, pose, branche.
 //
-//   - MOBILIER : sur l'étagère « Mobilier », un clic prend un meuble (baie, poste de travail,
-//     table) ; sa silhouette suit le regard au sol, verte si la place est libre ; R le tourne d'un
+//   - MOBILIER : dans la salle du mobilier de l'aile des équipements, Steve prend un meuble (baie, poste de
+//     travail, table) et revient au labo avec (labHud → takeNewFurniture) ; sa silhouette suit le regard au sol, verte si la place est libre ; R le tourne d'un
 //     quart de tour, un clic le pose. F sur un meuble installé le reprend (ce qu'il porte suit).
 //   - ÉQUIPEMENTS : sur l'étagère « Équipements », un clic met le modèle dans les mains de Steve. Il
 //     marche jusqu'au meuble qui convient — baie pour un équipement de baie (l'emplacement U visé
@@ -249,7 +249,6 @@ export function initLabBuild(app) {
       lab.pushFurniture(true);
       lab.hands.reach();
     } else if (target.kind === 'catalog') takeNewDevice(target.type, target.model, target.object);
-    else if (target.kind === 'furnitureCatalog') takeNewFurniture(target.furniture);
     else if (target.kind === 'cable') takeCable(target.cable);
   }
   /** Débrancher la prise visée : Steve pince la fiche, appuie sur le loquet et la retire (labHands.mjs). */
@@ -497,17 +496,17 @@ export function initLabBuild(app) {
    * ici ; sinon l'interface du labo fait le geste habituel (sélectionner, console…).
    */
   function click(target) {
+    if (lab.inputPaused) return true;
     if (held) return place(target);
     if (!target) return false;
     if ((target.kind === 'catalog' || target.kind === 'cable') && refuseTooFar(target)) return true;
     if (target.kind === 'catalog') { takeNewDevice(target.type, target.model, target.object); return true; }
-    if (target.kind === 'furnitureCatalog') { takeNewFurniture(target.furniture); return true; }
     if (target.kind === 'cable') { takeCable(target.cable); return true; }
     return false;
   }
 
   window.addEventListener('keydown', (event) => {
-    if (!lab.active || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!lab.active || lab.inputPaused || event.ctrlKey || event.metaKey || event.altKey) return;
     const el = event.target;
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
     if (event.code === 'KeyF') {
@@ -519,10 +518,13 @@ export function initLabBuild(app) {
 
   return {
     get held() { return held; },
-    /** Prend en main un nouvel équipement du catalogue de la simulation (apporté de la salle des équipements). */
+    get busy() { return busy; },
+    /** Prend en main un nouvel équipement du catalogue de la simulation (apporté de l'aile des équipements). */
     takeNew(type, model) { takeNewDevice(type, model); },
-    /** Prend en main un câble du catalogue de la simulation (apporté de la salle des équipements). */
+    /** Prend en main un câble du catalogue de la simulation (apporté de l'aile des équipements). */
     takeCableInHand(cable) { takeCable(cable); },
+    /** Prend en main un meuble neuf (apporté de la salle du mobilier) : sa silhouette suit le regard au sol. */
+    takeNewFurniture(kind) { takeNewFurniture(kind); },
     get spot() { return spot; },
     click,
     /** F : prendre ce qui est visé, ou reposer ce qu'on a en main. */

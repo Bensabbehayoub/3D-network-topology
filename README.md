@@ -147,7 +147,7 @@ Ouvrir `src/index.html` par un double-clic ne fonctionne pas (les modules JavaSc
 | [Cahier conceptuel](docs/cahier-conceptuel.md) | besoins et diagrammes : cas d'utilisation, séquence du ping, classes, déploiement |
 | [Architecture](docs/architecture.md) | organisation du code et choix techniques |
 | [Lancement et déploiement](docs/lancement-deploiement.md) | serveur local, production sur Vercel, GitHub Pages, publication d'une version |
-| [Simulation](docs/simulation.md) · [Rendu 3D](docs/rendu-3d.md) · [Salle des équipements](docs/salle-equipements.md) | fonctionnement détaillé des deux moteurs ; baies 19 pouces et catalogue d'équipements |
+| [Simulation](docs/simulation.md) · [Rendu 3D](docs/rendu-3d.md) · [Aile des équipements](docs/salle-equipements.md) | fonctionnement détaillé des deux moteurs ; les dix salles d'équipements par marque et le mobilier |
 | [Contrats communs](docs/contrats.md) · [Format des scénarios](docs/format-scenario.md) · [API de rendu](docs/api-rendu.md) | interfaces entre les parties |
 | [Protocoles](docs/protocoles/) | une page par protocole, avec ses simplifications pédagogiques |
 | [Débit](docs/debit.md) · [Diagnostic](docs/diagnostic.md) · [Éditeur](docs/editeur.md) · [VR en WebGPU](docs/vr-webgpu.md) · [Laboratoire](docs/laboratoire.md) · [Consoles](docs/console.md) | compléments demandés par le superviseur (S5 à S7) |

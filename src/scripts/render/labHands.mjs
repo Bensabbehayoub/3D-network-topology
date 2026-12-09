@@ -318,6 +318,7 @@ function shapeTube(mesh, points, radius = CABLE_RADIUS) {
 export function createHands(camera, scene) {
   // Le corps de Steve : aux yeux, tourné comme lui, à moitié incliné comme sa tête (placeBody).
   const body = new THREE.Group();
+  body.userData.cctvExclude = true; // bras, objet porté et outils partagent désormais ce parent
   body.name = 'corps';
   body.visible = false;
   scene.add(body);
@@ -373,6 +374,7 @@ export function createHands(camera, scene) {
   coil.visible = false;
   left.hand.add(coil);
   const plug = new THREE.Group();
+  plug.userData.cctvExclude = true; // peut quitter la main pendant un débranchement
   const pinchMatrix = new THREE.Matrix4().compose(PINCH.p, new THREE.Quaternion().setFromEuler(PINCH.r), new THREE.Vector3(1, 1, 1));
   const pinchInverse = pinchMatrix.clone().invert();
   /** La fiche revient entre les doigts de la main droite. */
@@ -1070,6 +1072,7 @@ export function createHands(camera, scene) {
       while (heldSlot.children.length) heldSlot.remove(heldSlot.children[0]);
       held = null;
       if (!object) { if (pose === 'hold') pose = 'idle'; return; }
+      object.userData.cctvExclude = true; // clone animé dans la scène avant/après son passage dans les mains
       placeBody();
       measureGrip(object);
       // Un équipement de baie se porte sans ses vis : elles arrivent au montage (dropTo, `screw`).
@@ -1203,6 +1206,7 @@ export function createHands(camera, scene) {
       if (!color && plug.parent === scene && plug.children.length) {
         // Second bout tout juste branché : sa fiche reste dans la prise jusqu'à ce que le câble soit dessiné.
         const left = new THREE.Group();
+        left.userData.cctvExclude = true;
         left.position.copy(plug.position);
         left.quaternion.copy(plug.quaternion);
         for (const child of plug.children) left.add(child.clone());
@@ -1229,6 +1233,7 @@ export function createHands(camera, scene) {
       if (plugModel) plug.add(plugModel);
       const cord = (segments) => {
         const mesh = new THREE.Mesh(tubeGeometry(segments, 7), jacket);
+        mesh.userData.cctvExclude = true;
         mesh.frustumCulled = false;
         mesh.renderOrder = 10;
         mesh.visible = false;
@@ -1242,6 +1247,7 @@ export function createHands(camera, scene) {
       lead = { mesh: cord(14), rope: createRope({ from: coilOut.toArray(), to: plugTail.toArray(), length: 0.42, segments: 14, radius: CABLE_RADIUS }) };
       if (from && out && plugModel) {
         anchor = new THREE.Group();
+        anchor.userData.cctvExclude = true;
         anchor.add(plugModel.clone());
         anchor.position.copy(from);
         anchor.quaternion.copy(plugQuat(out));

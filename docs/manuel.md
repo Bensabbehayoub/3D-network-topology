@@ -223,8 +223,9 @@ L'application s'ouvre dans une salle où les switchs, routeurs, pare-feu et serv
 les PC posés sur des postes de travail. **ZQSD** / **WASD** pour marcher, la **souris** pour regarder (cliquez d'abord
 dans la scène), **E** pour ouvrir la **console** de l'équipement visé, **V** pour voir la salle d'en haut, **L** pour
 passer en mode classique (et revenir), **Échap** pour libérer la souris.
-**Construire à la main** (guide complet : `docs/laboratoire.md`, partie 2 bis). Steve a des mains : un clic sur
-l'étagère **Mobilier** prend une baie, un poste de travail ou une table, un clic le pose (**R** : tourner) ; un clic
+**Construire à la main** (guide complet : `docs/laboratoire.md`, partie 2 bis). Steve a des mains : dans la
+**salle du mobilier** de l'aile des équipements (passage au fond du labo, touche **G**), un clic prend une baie, un poste de
+travail ou une table ; de retour au labo, un clic le pose (**R** : tourner) ; un clic
 sur l'étagère **Équipements** prend un modèle, que l'on installe en visant le bon meuble (l'emplacement U libre d'une
 baie s'allume en vert) ; un clic sur un rouleau de câble le prend : on vise une prise (« SW1 · Gi0/3 — libre »), on
 clique, puis la prise de l'autre équipement. **F** reprend ce que vous visez (ou débranche une prise) et repose ce que

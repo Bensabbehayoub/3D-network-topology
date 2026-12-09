@@ -27,7 +27,7 @@
 
 | Écran | Touches / gestes |
 | --- | --- |
-| Ordinateur | **ZQSD** ou **WASD** ou flèches : marcher · **Maj** : plus vite · **souris** : regarder (cliquer d'abord dans la scène) · **clic** : choisir l'objet visé, ou prendre / poser / installer / brancher · **F** : prendre ce qui est visé (ou débrancher la prise visée), reposer ce qu'on a en main · **R** : tourner le meuble porté · **Suppr** : retirer du réseau ce qu'on a en main · **E** : console · **V** : survol / marche · **B** : onglet Construire · **G** : salle des équipements (aussi : marcher par le passage ouvert du mur du fond, ou le bouton de la barre ; la même commande ramène au labo ; **F** y prend et pose les équipements, voir [salle-equipements.md](salle-equipements.md)) · **L** : mode classique · **Échap** : libérer la souris |
+| Ordinateur | **ZQSD** ou **WASD** ou flèches : marcher · **Maj** : plus vite · **souris** : regarder (cliquer d'abord dans la scène) · **clic** : choisir l'objet visé, ou prendre / poser / installer / brancher · **F** : prendre ce qui est visé (ou débrancher la prise visée), reposer ce qu'on a en main · **R** : tourner le meuble porté · **Suppr** : retirer du réseau ce qu'on a en main · **E** : console · **V** : survol / marche · **B** : onglet Construire · **G** : aile des équipements (aussi : marcher par le passage ouvert du mur du fond, le bouton de la barre, ou la liste « Aller à une salle… » ; la même commande ramène au labo ; **F** y prend et pose les équipements, voir [salle-equipements.md](salle-equipements.md)) · **L** : mode classique · **Échap** : libérer la souris |
 | Écran tactile | **joystick** en bas à gauche : marcher · **glisser** : regarder · **toucher** un objet : le choisir (ou poser, brancher) · boutons **Console**, **Choisir**, **Prendre** (F) et **Tourner** (R) |
 | Casque VR | **gâchette** sur le sol : se téléporter (un anneau montre l'arrivée) · gâchette sur un équipement : sa console · gâchette sur une étagère : prendre le modèle, le meuble ou le câble ; les mains pleines : poser, installer, brancher (le rayon sert de viseur, le meuble se pose où il touche le sol) · **poignée latérale** (grip) : reprendre ce qui est visé, débrancher, reposer · **joystick gauche/droite** : tourner de 30° |
 
@@ -107,13 +107,13 @@ continu, du rouleau à la fiche ; une fois le premier bout branché, il part de 
 au rouleau. Câble souple : `src/scripts/render/rope.mjs` ; négociation des voyants : `NEGOTIATION` et
 `portLedState` dans `src/scripts/render/deviceLayout.mjs`, `src/scripts/render/portLeds.mjs`.
 
-Les deux étagères, contre le mur de droite : **« Équipements »** (un exemplaire de chaque modèle, et la planche des
-câbles) et **« Mobilier »** (les quatre meubles, en maquettes à la même échelle). L'enseigne au-dessus de la porte :
-« Network Topology Lab ».
+L'étagère **« Équipements »**, contre le mur de droite : un exemplaire de chaque modèle, et la planche des câbles. Les
+meubles neufs se prennent dans la **salle du mobilier** de l'aile des équipements (passage au fond du labo, première salle à
+droite du couloir ; voir [salle-equipements.md](salle-equipements.md)). L'enseigne au-dessus de la porte : « Network Topology Lab ».
 
 | Geste | Comment | Ce qui se passe |
 | --- | --- | --- |
-| **Poser un meuble** | Étagère **« Mobilier »** (côté porte) : un clic prend une **baie 19 pouces 12U**, une **baie basse 6U**, un **poste de travail** (bureau et fauteuil) ou une **table de laboratoire** | sa silhouette suit le regard au sol, **verte** si la place est libre, **rouge** sinon (trop près d'un mur, devant la porte ou les étagères, sur un autre meuble) ; sa façade reste tournée vers Steve, **R** ajoute un quart de tour ; un clic le pose |
+| **Poser un meuble** | **Salle du mobilier** (aile des équipements) : un clic prend une **baie 19 pouces 12U**, une **baie basse 6U**, un **poste de travail** (bureau et fauteuil) ou une **table de laboratoire** ; Steve revient au labo avec (**E** : en un geste) | sa silhouette suit le regard au sol, **verte** si la place est libre, **rouge** sinon (trop près d'un mur, devant la porte ou les étagères, sur un autre meuble) ; sa façade reste tournée vers Steve, **R** ajoute un quart de tour ; un clic le pose |
 | **Installer un équipement** | Étagère **« Équipements »** : un clic met le modèle dans les mains ; Steve marche jusqu'au meuble qui convient et le vise | baie pour un équipement de baie (switch 24 ports, routeur, pare-feu de baie, serveur 2U) : l'**emplacement U** visé s'allume (vert : libre, rouge : occupé) ; **poste de travail** pour un PC ; boîtier de bureau (petit switch, petit pare-feu) : dans une **baie**, posé sur une tablette, ou sur une moitié de **table**. Un clic l'installe ; la fiche dit « SW1 installé : Baie 1 · U5 » |
 | **Brancher un câble** | Planche des câbles : un clic prend un câble (Cat 5 à fibre OM3) | on vise une **prise précise** — la fiche dit « SW1 · GigabitEthernet0/3 — libre » — et un clic : Steve enfonce le premier bout jusqu'au clic ; le câble pend de la prise jusqu'à la main ; on marche jusqu'à l'autre équipement et un clic branche le second : le lien relie exactement ces deux ports |
 | **Débrancher** | **F** sur une prise câblée | Steve appuie sur le loquet et retire la fiche ; le câble reste en main, l'autre bout toujours branché : on le rebranche ailleurs, ou **F** le range |

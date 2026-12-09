@@ -46,7 +46,7 @@ export const RACK_FAMILIES = Object.freeze(['appliance', 'modular', 'server', 'p
 export function mountOf(spec) {
   if (spec.family === 'pdu' && spec.units === 0) return 'rail';
   if (RACK_FAMILIES.includes(spec.family)) return 'rack';
-  if (spec.family === 'desktop') return 'shelf';
+  if (spec.family === 'desktop' || spec.family === 'laptop' || spec.family === 'phone') return 'shelf'; // posés sur une tablette ou une étagère
   if (spec.family === 'ap') return 'ceiling';
   return 'floor';
 }
@@ -237,7 +237,7 @@ function computeLayout(id, options) {
   }
 
   const finish = spec.finish || 'dark';
-  const brand = spec.brand || 'NETCORE';
+  const brand = spec.brand ?? ''; // accessoire sans marque : rien d'imprimé
   const label = spec.label || id;
 
   // --- Équipements posés (modem, routeur Wi-Fi, point d'accès, serveur tour)

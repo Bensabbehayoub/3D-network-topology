@@ -1,6 +1,6 @@
-// Plan de la salle des équipements : baies, équipements installés dans chaque baie (en U), meubles
-// au sol, étagères murales. Tout est DONNÉES : pour déplacer ou ajouter un équipement, on édite
-// EQUIPMENT_ROOM_PLAN ; rien n'est codé en dur dans la construction 3D (room.mjs, rack.mjs).
+// Règles d'un plan de salle d'équipements : baies, équipements installés dans chaque baie (en U), meubles
+// au sol, étagères murales. Les plans eux-mêmes sont des DONNÉES (rooms.mjs, une salle par type de matériel) ;
+// rien n'est codé en dur dans la construction 3D (room.mjs, rack.mjs).
 //
 // Module pur (sans Three.js), testé dans src/scripts/tests/rackPlan.test.mjs : allocation des U,
 // détection des chevauchements, des équipements trop grands, des dégagements entre baies et devant
@@ -10,7 +10,8 @@
 // rotation 0 a sa façade tournée vers +z ; 180 : vers -z. Les U se comptent depuis le bas (U1).
 
 import { RACK_UNIT, LAB_SCALE } from '../labLayout.mjs';
-import { equipmentOf, EQUIPMENT, EQUIPMENT_IDS, TRANSCEIVERS, CABLE_REELS } from './catalog.mjs';
+import { equipmentOf, EQUIPMENT, TRANSCEIVERS, CABLE_REELS } from './catalog.mjs';
+import { FURNITURE } from '../labLayout.mjs';
 import { equipmentLayout, mountOf, unitsOfEquipment, PANEL_WIDTH } from './layout.mjs';
 
 /**
@@ -120,129 +121,10 @@ export function usedUnits(rack) {
   return rack.items.reduce((sum, item) => sum + unitsOfEquipment(item.id), 0);
 }
 
-// ------------------------------------------------------------------ plan de la salle
+// ------------------------------------------------------------------ meubles du labo exposés dans une salle
 
-/** Équipements du catalogue répartis en rangées de `size` (une rangée = une planche d'étagère). */
-const rowsOf = (ids, size) => Array.from({ length: Math.ceil(ids.length / size) }, (unused, i) => ids.slice(i * size, (i + 1) * size));
-const CATALOG_ROWS = rowsOf(EQUIPMENT_IDS, 11);
-
-/**
- * La salle : quatre baies de 24 U en deux rangées qui se font face (allée froide au milieu, allées
- * chaudes derrière), la porte sur le mur +x dans l'axe de l'allée, un serveur tour au sol, des étagères murales
- * pour les pièces de rechange, des points d'accès au plafond et les chemins de câbles au-dessus des baies.
- */
-export const EQUIPMENT_ROOM_PLAN = Object.freeze({
-  room: Object.freeze({ minX: -5.5, maxX: 5.5, minZ: -4.8, maxZ: 4.8, height: 3.6 }),
-  door: Object.freeze({ wall: 'maxX', z: 0 }),
-  racks: Object.freeze([
-    {
-      id: 'rack1', name: 'BAIE 1 · CŒUR', title: { fr: 'Baie 1 — Réseau de cœur', en: 'Rack 1 — Core network' }, x: -2.05, z: -2.1, rot: 0, units: 24,
-      items: [
-        { id: 'fiber-panel-24', u: 1 }, { id: 'cable-manager-1u', u: 2 },
-        { id: 'core-router-2u', u: 3 }, { id: 'cable-manager-1u', u: 5 },
-        { id: 'core-switch-2u', u: 6 }, { id: 'multilayer-switch-24', u: 8 }, { id: 'cable-manager-1u', u: 9 },
-        { id: 'distribution-switch-sfp', u: 10 }, { id: 'distribution-switch-24', u: 11 }, { id: 'cable-manager-1u', u: 12 },
-        { id: 'core-router-2u', u: 13 }, { id: 'cable-manager-1u', u: 15 },
-        { id: 'fiber-termination-1u', u: 16 }, { id: 'fiber-panel-24', u: 17 }, { id: 'cable-manager-1u', u: 18 },
-        { id: 'edge-router-1u', u: 19 }, { id: 'security-appliance-1u', u: 20 }, { id: 'cable-manager-1u', u: 21 }, { id: 'pdu-1u', u: 22 },
-      ],
-      zeroU: [{ id: 'pdu-vertical', side: -1 }, { id: 'pdu-vertical', side: 1 }],
-    },
-    {
-      id: 'rack2', name: 'BAIE 2 · ACCÈS', title: { fr: 'Baie 2 — Réseau d\'accès', en: 'Rack 2 — Access network' }, x: 0, z: -2.1, rot: 0, units: 24,
-      items: [
-        { id: 'patch-panel-24', u: 1 }, { id: 'cable-manager-1u', u: 2 }, { id: 'access-switch-48', u: 3 },
-        { id: 'patch-panel-24', u: 4 }, { id: 'cable-manager-1u', u: 5 }, { id: 'access-switch-24', u: 6 },
-        { id: 'patch-panel-24', u: 7 }, { id: 'cable-manager-1u', u: 8 }, { id: 'access-switch-24v', u: 9 },
-        { id: 'patch-panel-24', u: 10 }, { id: 'cable-manager-1u', u: 11 }, { id: 'access-switch-48', u: 12 },
-        { id: 'patch-panel-48', u: 13 }, { id: 'cable-manager-1u', u: 15 },
-        { id: 'fiber-termination-1u', u: 16 }, { id: 'fiber-panel-24', u: 17 }, { id: 'cable-manager-1u', u: 18 },
-        { id: 'patch-panel-24', u: 19 }, { id: 'access-switch-48', u: 20 }, { id: 'cable-manager-1u', u: 21 }, { id: 'access-switch-24', u: 22 }, { id: 'pdu-1u', u: 23 },
-      ],
-      zeroU: [{ id: 'pdu-vertical', side: -1 }, { id: 'pdu-vertical', side: 1 }],
-    },
-    {
-      id: 'rack3', name: 'BAIE 3 · SERVEURS', title: { fr: 'Baie 3 — Serveurs et stockage', en: 'Rack 3 — Servers and storage' }, x: 0, z: 2.1, rot: 180, units: 24,
-      items: [
-        { id: 'nas-2u', u: 1 }, { id: 'storage-server-2u', u: 3 }, { id: 'backup-appliance-2u', u: 5 },
-        { id: 'server-database', u: 7 }, { id: 'server-application', u: 9 },
-        { id: 'server-web-1u', u: 11 }, { id: 'server-dns-1u', u: 12 }, { id: 'server-dhcp-1u', u: 13 }, { id: 'server-auth-1u', u: 14 },
-        { id: 'server-mail-2u', u: 15 }, { id: 'server-file-2u', u: 17 },
-        { id: 'server-web-1u', u: 19 }, { id: 'server-dns-1u', u: 20 }, { id: 'server-file-2u', u: 21 }, { id: 'pdu-1u', u: 23 },
-      ],
-      zeroU: [{ id: 'pdu-vertical', side: -1 }, { id: 'pdu-vertical', side: 1 }],
-    },
-    {
-      id: 'rack4', name: 'BAIE 4 · SÉCURITÉ', title: { fr: 'Baie 4 — Sécurité et infrastructure', en: 'Rack 4 — Security and infrastructure' }, x: -2.05, z: 2.1, rot: 180, units: 24,
-      items: [
-        { id: 'ups-3u', u: 1 }, { id: 'pdu-1u', u: 4 },
-        { id: 'firewall-8g', u: 5 }, { id: 'security-appliance-1u', u: 6 }, { id: 'cable-manager-1u', u: 7 },
-        { id: 'wireless-controller-1u', u: 8 }, { id: 'edge-router-1u', u: 9 }, { id: 'cable-manager-1u', u: 10 },
-        { id: 'modular-router-2u', u: 11 },
-        { id: 'shelf-2u', u: 13, on: ['dsl-modem', 'cable-modem'] },
-        { id: 'shelf-2u', u: 15, on: ['wireless-router'] },
-        { id: 'pdu-1u', u: 17 },
-        { id: 'security-appliance-1u', u: 18 }, { id: 'wireless-controller-1u', u: 19 }, { id: 'cable-manager-1u', u: 20 },
-        { id: 'edge-router-1u', u: 21 }, { id: 'cable-manager-1u', u: 22 },
-      ],
-      zeroU: [{ id: 'pdu-vertical', side: -1 }, { id: 'pdu-vertical', side: 1 }],
-    },
-    {
-      id: 'rack5', name: 'BAIE 5 · BORDURE', title: { fr: 'Baie 5 — Bordure et accès distants', en: 'Rack 5 — Edge and remote access' }, x: 2.05, z: -2.1, rot: 0, units: 24,
-      items: [
-        { id: 'fiber-panel-24', u: 1 }, { id: 'cable-manager-1u', u: 2 }, { id: 'edge-router-1u', u: 3 }, { id: 'edge-router-1u', u: 4 }, { id: 'cable-manager-1u', u: 5 },
-        { id: 'firewall-8g', u: 6 }, { id: 'security-appliance-1u', u: 7 }, { id: 'cable-manager-1u', u: 8 },
-        { id: 'access-switch-48', u: 9 }, { id: 'patch-panel-48', u: 10 }, { id: 'cable-manager-1u', u: 12 },
-        { id: 'shelf-2u', u: 13, on: ['dsl-modem', 'cable-modem'] }, { id: 'shelf-2u', u: 15, on: ['wireless-router'] },
-        { id: 'wireless-controller-1u', u: 17 }, { id: 'cable-manager-1u', u: 18 },
-        { id: 'distribution-switch-24', u: 19 }, { id: 'patch-panel-24', u: 20 }, { id: 'cable-manager-1u', u: 21 }, { id: 'pdu-1u', u: 22 },
-      ],
-      zeroU: [{ id: 'pdu-vertical', side: -1 }, { id: 'pdu-vertical', side: 1 }],
-    },
-    {
-      id: 'rack6', name: 'BAIE 6 · CALCUL', title: { fr: 'Baie 6 — Calcul et stockage', en: 'Rack 6 — Compute and storage' }, x: 2.05, z: 2.1, rot: 180, units: 24,
-      items: [
-        { id: 'ups-3u', u: 1 }, { id: 'nas-2u', u: 4 }, { id: 'storage-server-2u', u: 6 }, { id: 'storage-server-2u', u: 8 },
-        { id: 'server-database', u: 10 }, { id: 'server-application', u: 12 }, { id: 'server-application', u: 14 },
-        { id: 'backup-appliance-2u', u: 16 }, { id: 'server-mail-2u', u: 18 }, { id: 'server-file-2u', u: 20 },
-        { id: 'server-web-1u', u: 22 }, { id: 'pdu-1u', u: 24 },
-      ],
-      zeroU: [{ id: 'pdu-vertical', side: -1 }, { id: 'pdu-vertical', side: 1 }],
-    },
-  ]),
-  /** Équipements posés au sol : { id, x, z, rot }. */
-  floor: Object.freeze([{ id: 'server-tower', x: 4.4, z: -3.4, rot: 0 }, { id: 'server-tower', x: 4.4, z: 3.4, rot: 180 }, { id: 'server-tower', x: -4.5, z: 3.4, rot: 180 }]),
-  /**
-   * Étagères du catalogue (contre les murs du fond) : un exemplaire de chaque équipement, en réduction, sur des planches ouvertes,
-   * comme l'étagère « Équipements » du labo. On en prend un EXEMPLAIRE (l'étagère ne se vide pas).
-   */
-  catalog: Object.freeze([
-    { id: 'stock-a', wall: 'minZ', at: 0, length: 6, title: { fr: 'CATALOGUE · RÉSEAU', en: 'CATALOG · NETWORK' }, rows: Object.freeze(CATALOG_ROWS.slice(0, 2)) },
-    { id: 'stock-b', wall: 'maxZ', at: 0, length: 6, title: { fr: 'CATALOGUE · SERVEURS ET INFRASTRUCTURE', en: 'CATALOG · SERVERS AND INFRASTRUCTURE' }, rows: Object.freeze(CATALOG_ROWS.slice(2)) },
-  ]),
-  /** Étagères murales (pièces de rechange) : mur, position le long du mur, longueur, planches [{ items, transceivers, reels }]. */
-  shelving: Object.freeze([
-    {
-      id: 'spares', wall: 'minX', at: 0, length: 3.2, title: { fr: 'PIÈCES DE RECHANGE', en: 'SPARE PARTS' },
-      boards: [
-        { items: ['layer2-switch-8', 'layer2-switch-8', 'dsl-modem', 'cable-modem'] },
-        { transceivers: ['sfp', 'sfp+', 'qsfp', 'sfp+', 'sfp', 'qsfp'], reels: ['cat6', 'fibre'] },
-      ],
-    },
-    {
-      id: 'cables', wall: 'minX', at: -3.5, length: 2.4, title: { fr: 'CÂBLES', en: 'CABLES' },
-      boards: [{ reels: ['cat5', 'cat5e', 'cat6', 'cat6a', 'crossover'] }, { reels: ['fibre', 'fibre-os2', 'console', 'coax', 'serial'] }],
-    },
-  ]),
-  /** Points d'accès Wi-Fi fixés au plafond : { id, x, z }. */
-  ceiling: Object.freeze([{ id: 'access-point', x: -1.0, z: 0 }, { id: 'access-point', x: 3.0, z: 0 }]),
-  /** Chemins de câbles au-dessus des baies : { axis, at, from, to } (m, repère de la salle). */
-  trays: Object.freeze([
-    { axis: 'x', at: -2.1, from: -3.0, to: 2.8 },
-    { axis: 'x', at: 2.1, from: -3.0, to: 2.8 },
-    { axis: 'z', at: -3.0, from: -2.1, to: 2.1 },
-  ]),
-});
+/** Empreinte au sol d'un meuble du labo ({ kind, x, z, rot }) exposé dans la salle du mobilier. */
+export const labFurnitureFootprint = (item) => footprintOf(item, FURNITURE[item.kind].size);
 
 /** Marge entre un équipement posé sur une tablette et les bords du panneau (en unités de la scène). */
 const SHELF_MARGIN = 0.1;
@@ -251,7 +133,7 @@ const SHELF_MARGIN = 0.1;
  * Contrôle un plan. Retourne { ok, issues } ; chaque problème : { code, message, … }.
  * Codes : unknown, kind, range, overlap, depth, shelf, wall, aisle, door, floor.
  */
-export function validatePlan(plan = EQUIPMENT_ROOM_PLAN) {
+export function validatePlan(plan) {
   const issues = [];
   const report = (code, message, extra = {}) => issues.push({ code, message, ...extra });
   const room = plan.room;
@@ -290,7 +172,7 @@ export function validatePlan(plan = EQUIPMENT_ROOM_PLAN) {
     }
     boxes.push({ id: rack.id, box: rackFootprint(rack), rack: true });
   }
-  for (const unit of plan.shelving) {
+  for (const unit of plan.shelving || []) {
     for (const [index, spec] of unit.boards.entries()) {
       let used = 0.2;
       for (const id of spec.items || []) {
@@ -310,13 +192,21 @@ export function validatePlan(plan = EQUIPMENT_ROOM_PLAN) {
     for (const id of unit.rows.flat()) if (!EQUIPMENT[id]) report('unknown', `${unit.id} : équipement inconnu « ${id} »`, { id });
     boxes.push({ id: unit.id, box: shelvingFootprint(unit, room), shelving: true });
   }
-  for (const item of plan.floor) {
+  for (const item of plan.floor || []) {
     const spec = EQUIPMENT[item.id];
     if (!spec || mountOf(spec) !== 'floor') { report('floor', `« ${item.id} » ne se pose pas au sol`, { id: item.id }); continue; }
     boxes.push({ id: item.id, box: footprintOf(item, [spec.size[0] * LAB_SCALE, spec.size[2] * LAB_SCALE]) });
   }
 
-  for (const unit of plan.shelving) boxes.push({ id: unit.id, box: shelvingFootprint(unit, room), shelving: true });
+  for (const unit of plan.shelving || []) boxes.push({ id: unit.id, box: shelvingFootprint(unit, room), shelving: true });
+  for (const [index, item] of (plan.labFurniture || []).entries()) {
+    if (!FURNITURE[item.kind]) { report('unknown', `meuble inconnu « ${item.kind} »`, { id: item.kind }); continue; }
+    boxes.push({ id: `${item.kind}#${index}`, box: labFurnitureFootprint(item) });
+  }
+  for (const item of plan.ceiling || []) {
+    const spec = EQUIPMENT[item.id];
+    if (!spec || mountOf(spec) !== 'ceiling') report('kind', `« ${item.id} » ne se fixe pas au plafond`, { id: item.id });
+  }
   const inside = (box, margin) => box.minX >= room.minX + margin && box.maxX <= room.maxX - margin && box.minZ >= room.minZ + margin && box.maxZ <= room.maxZ - margin;
   for (const { id, box, rack, shelving } of boxes) {
     if (shelving) continue; // une étagère est contre son mur
@@ -335,7 +225,7 @@ export function validatePlan(plan = EQUIPMENT_ROOM_PLAN) {
 }
 
 /** Rectangle à dégager devant la porte. */
-export function doorZone(plan = EQUIPMENT_ROOM_PLAN) {
+export function doorZone(plan) {
   const { room, door } = plan;
   const half = 0.8;
   if (door.wall === 'maxX') return { minX: room.maxX - CLEARANCE.door, maxX: room.maxX, minZ: door.z - half, maxZ: door.z + half };
@@ -345,18 +235,19 @@ export function doorZone(plan = EQUIPMENT_ROOM_PLAN) {
 }
 
 /** Obstacles au sol (pour la marche de Steve) : rectangles { minX, maxX, minZ, maxZ }. */
-export function obstaclesOf(plan = EQUIPMENT_ROOM_PLAN) {
+export function obstaclesOf(plan) {
   const list = plan.racks.map((rack) => rackFootprint(rack));
-  for (const item of plan.floor) {
+  for (const item of plan.floor || []) {
     const spec = EQUIPMENT[item.id];
     list.push(footprintOf(item, [spec.size[0] * LAB_SCALE, spec.size[2] * LAB_SCALE]));
   }
-  for (const unit of [...plan.shelving, ...(plan.catalog || [])]) list.push(shelvingFootprint(unit, plan.room));
+  for (const unit of [...(plan.shelving || []), ...(plan.catalog || [])]) list.push(shelvingFootprint(unit, plan.room));
+  for (const item of plan.labFurniture || []) list.push(labFurnitureFootprint(item));
   return list;
 }
 
 /** Empreinte d'une étagère murale (profondeur 0,5 m). */
-export function shelvingFootprint(unit, room = EQUIPMENT_ROOM_PLAN.room, depth = 0.5) {
+export function shelvingFootprint(unit, room, depth = 0.5) {
   const half = unit.length / 2;
   if (unit.wall === 'minX') return { minX: room.minX, maxX: room.minX + depth, minZ: unit.at - half, maxZ: unit.at + half };
   if (unit.wall === 'maxX') return { minX: room.maxX - depth, maxX: room.maxX, minZ: unit.at - half, maxZ: unit.at + half };
@@ -377,11 +268,11 @@ export function slotPose(id, u) {
 }
 
 /** Le plan de la salle sous forme de liste d'équipements installés (pour les infobulles et les tests). */
-export function installedEquipment(plan = EQUIPMENT_ROOM_PLAN) {
+export function installedEquipment(plan) {
   const list = [];
   for (const rack of plan.racks) for (const item of rack.items) list.push({ id: item.id, where: rack.id, u: item.u });
-  for (const item of plan.floor) list.push({ id: item.id, where: 'floor' });
-  for (const item of plan.ceiling) list.push({ id: item.id, where: 'ceiling' });
+  for (const item of plan.floor || []) list.push({ id: item.id, where: 'floor' });
+  for (const item of plan.ceiling || []) list.push({ id: item.id, where: 'ceiling' });
   return list;
 }
 

@@ -1,8 +1,10 @@
-// Catalogue et disposition des équipements de la salle des équipements
-// (src/scripts/render/equipment/catalog.mjs et layout.mjs), sans navigateur.
+// Catalogue et disposition des équipements de l'aile des équipements
+// (src/scripts/render/equipment/brands.mjs, catalog.mjs et layout.mjs), sans navigateur.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EQUIPMENT, EQUIPMENT_IDS, CATEGORIES, TRANSCEIVERS, equipmentOf, equipmentOfCategory } from '../render/equipment/catalog.mjs';
+import { EQUIPMENT, EQUIPMENT_IDS, CATEGORIES, TRANSCEIVERS, CABLE_REELS, equipmentOf, equipmentOfCategory, equipmentOfRoom, simCableOf } from '../render/equipment/catalog.mjs';
+import { BRANDS, CATEGORY_OF_ROOM } from '../render/equipment/brands.mjs';
+import { CABLES } from '../sim/catalog.mjs';
 import { equipmentLayout, mountOf, unitsOfEquipment, EIA, MM, U_HEIGHT, PANEL_WIDTH, BODY_WIDTH, U_GAP } from '../render/equipment/layout.mjs';
 import { deviceLayout } from '../render/deviceLayout.mjs';
 import { MODELS } from '../sim/catalog.mjs';
@@ -22,7 +24,7 @@ test('standard 19 pouces : 1 U = 44,45 mm, panneau de 482,6 mm, à l\'échelle d
 });
 
 test('catalogue : chaque fiche est complète (nom et description en deux langues, catégorie connue)', () => {
-  assert.ok(EQUIPMENT_IDS.length >= 35);
+  assert.ok(EQUIPMENT_IDS.length >= 160);
   for (const { id, spec } of ALL) {
     assert.ok(CATEGORIES[spec.category], `${id} : catégorie`);
     for (const lang of ['fr', 'en']) {
@@ -38,30 +40,52 @@ test('catalogue : chaque fiche est complète (nom et description en deux langues
 test('catalogue : toutes les catégories demandées sont représentées', () => {
   for (const category of Object.keys(CATEGORIES)) assert.ok(equipmentOfCategory(category).length > 0, category);
   const roles = new Set(ALL.map(({ spec }) => spec.role));
-  for (const role of ['edge', 'core', 'modular', 'access', 'distribution', 'multilayer', 'layer2', 'firewall', 'appliance', 'controller', 'access-point', 'dsl', 'cable',
-    'web', 'dns', 'dhcp', 'file', 'mail', 'auth', 'database', 'tower', 'nas', 'storage', 'backup', 'copper-patch', 'fiber-patch', 'fiber-termination', 'cable-management', 'shelf', 'ups', 'pdu']) {
+  for (const role of ['branch', 'edge', 'core', 'carrier', 'access', 'distribution', 'multilayer', 'datacenter', 'firewall', 'controller', 'access-point',
+    'ont', 'dsl', 'cable', 'mobile', 'web', 'application', 'database', 'storage', 'tower', 'copper-patch', 'fiber-patch', 'cable-management', 'shelf', 'ups', 'pdu', 'kvm',
+    'desktop', 'laptop', 'phone']) {
     assert.ok(roles.has(role), `rôle « ${role} » manquant`);
   }
   assert.deepEqual(Object.keys(TRANSCEIVERS), ['sfp', 'sfp+', 'qsfp']);
 });
 
-test('catalogue : les modèles de la simulation sont réutilisés (ref), sans être redéfinis', () => {
-  const refs = ALL.filter(({ spec }) => spec.ref);
-  assert.ok(refs.length >= 8);
-  for (const { id, spec, layout } of refs) {
-    assert.ok(MODELS[spec.ref], `${id} : le modèle ${spec.ref} existe dans le catalogue de la simulation`);
-    const base = deviceLayout({ type: MODELS[spec.ref].type, model: spec.ref });
-    assert.equal(layout.ports.length, base.ports.length, `${id} : mêmes ports que le modèle de la simulation`);
-    if (layout.mount === 'rack') {
-      assert.equal(spec.units, Math.round(base.height / U_HEIGHT), `${id} : même hauteur en U`);
-      assert.ok(layout.fit >= 0.98 && layout.fit < 1.2, `${id} : étirement ${layout.fit}`);
-      assert.ok(Math.abs((base.width - (base.ears ? 0.1 : 0)) * layout.fit - BODY_WIDTH) < 1e-9, `${id} : le corps remplit l'ouverture entre les rails`);
+test('marques : chaque salle a cinq marques réelles, quatre modèles chacune, de la catégorie de la salle', () => {
+  const rooms = Object.keys(CATEGORY_OF_ROOM);
+  assert.equal(rooms.length, 8);
+  for (const room of rooms) {
+    const makers = new Set(ALL.filter(({ spec }) => spec.room === room).map(({ spec }) => spec.maker));
+    assert.equal(makers.size, 5, `${room} : ${[...makers]}`);
+    for (const maker of makers) {
+      assert.ok(BRANDS[maker], `${maker} : marque connue`);
+      const ids = equipmentOfRoom(room, maker);
+      assert.equal(ids.length, 4, `${room}/${maker}`);
+      for (const id of ids) {
+        assert.equal(EQUIPMENT[id].category, CATEGORY_OF_ROOM[room], `${id} : catégorie`);
+        assert.ok(EQUIPMENT[id].label, `${id} : nom du modèle`);
+        assert.ok(EQUIPMENT[id].name.fr.includes(BRANDS[maker].short || BRANDS[maker].name), `${id} : la marque est dans le nom`);
+      }
     }
   }
+  // Une marque n'est qu'un nom écrit en toutes lettres et une couleur : aucun logo.
+  for (const brand of Object.values(BRANDS)) for (const key of Object.keys(brand)) assert.ok(['name', 'short', 'color'].includes(key), key);
+  // Les accessoires de baie (panneaux, passe-câbles, multiprises) n'ont pas de marque.
+  for (const id of ['patch-panel-24', 'cable-manager-1u', 'shelf-2u', 'pdu-1u', 'pdu-vertical']) assert.equal(EQUIPMENT[id].brand, '');
+});
+
+test('câbles : cinq fabricants, quatre bobines chacun ; chaque câble cuivre a son équivalent simulé', () => {
+  const makers = {};
+  for (const [id, reel] of Object.entries(CABLE_REELS)) {
+    makers[reel.maker] = (makers[reel.maker] || 0) + 1;
+    assert.ok(reel.kind && reel.label, `${id} : type et nom`);
+    const sim = simCableOf(id);
+    if (sim) assert.ok(CABLES[sim], `${id} : ${sim} existe dans la simulation`);
+    if (/^Cat/.test(reel.kind)) assert.ok(sim, `${id} : un câble cuivre se branche dans le labo`);
+  }
+  assert.deepEqual(Object.values(makers), [4, 4, 4, 4, 4]);
+  assert.equal(simCableOf('inconnu'), null);
 });
 
 test('équipements de baie : hauteur en U, largeur du panneau, profondeur utilisable', () => {
-  assert.ok(rackMounted.length >= 30);
+  assert.ok(rackMounted.length >= 90);
   for (const { id, spec, layout } of rackMounted) {
     assert.ok(Number.isInteger(spec.units) && spec.units >= 1 && spec.units <= 4, `${id} : hauteur en U`);
     assert.equal(unitsOfEquipment(id), spec.units);
@@ -123,27 +147,29 @@ test('façades : les blocs se suivent de gauche à droite sans se recouvrir', ()
 
 test('équipements : un routeur de cœur a plus de prises qu\'un routeur de bordure, un switch 48 en a 48', () => {
   const count = (id, kind) => equipmentLayout(id).ports.filter((port) => port.kind === kind && port.face === 'front').length;
-  assert.equal(count('access-switch-48', 'rj45'), 48);
-  assert.equal(count('access-switch-48', 'sfp'), 4);
-  assert.equal(count('core-switch-2u', 'sfp'), 24);
+  assert.equal(count('cisco-c9200l', 'rj45'), 48);
+  assert.equal(count('cisco-c9200l', 'sfp'), 4);
+  assert.equal(count('arista-720xp24', 'rj45'), 24);
   assert.equal(count('patch-panel-24', 'keystone'), 24);
-  assert.equal(count('patch-panel-48', 'keystone'), 48);
   assert.equal(count('fiber-panel-24', 'lc'), 12, '24 fibres = 12 adaptateurs duplex');
   assert.equal(count('pdu-1u', 'iec'), 8);
   assert.equal(count('pdu-vertical', 'iec'), 24);
-  assert.ok(count('core-router-2u', 'sfp') > count('edge-router-1u', 'sfp'));
-  assert.ok(equipmentLayout('core-switch-2u').ports.filter((port) => port.populated === 'sfp+').length === 24, 'cages garnies de modules SFP+');
+  assert.ok(count('cisco-asr1002hx', 'sfp') > count('cisco-isr4331', 'sfp'));
+  assert.ok(count('arista-7050sx3', 'sfp') >= 48, 'commutateur de centre de données : 48 cages et plus');
 });
 
 test('équipements : où se montent-ils ?', () => {
-  assert.equal(mountOf(EQUIPMENT['edge-router-1u']), 'rack');
-  assert.equal(mountOf(EQUIPMENT['dsl-modem']), 'shelf');
-  assert.equal(mountOf(EQUIPMENT['wireless-router']), 'shelf');
-  assert.equal(mountOf(EQUIPMENT['access-point']), 'ceiling');
-  assert.equal(mountOf(EQUIPMENT['server-tower']), 'floor');
+  assert.equal(mountOf(EQUIPMENT['cisco-isr4331']), 'rack');
+  assert.equal(mountOf(EQUIPMENT['cisco-isr1100']), 'shelf');
+  assert.equal(mountOf(EQUIPMENT['netgear-dm200']), 'shelf');
+  assert.equal(mountOf(EQUIPMENT['dell-latitude']), 'shelf');
+  assert.equal(mountOf(EQUIPMENT['yealink-t54w']), 'shelf');
+  assert.equal(mountOf(EQUIPMENT['aruba-ap515']), 'ceiling');
+  assert.equal(mountOf(EQUIPMENT['dell-t560']), 'floor');
   assert.equal(mountOf(EQUIPMENT['pdu-vertical']), 'rail');
   assert.equal(unitsOfEquipment('pdu-vertical'), 0);
-  assert.equal(unitsOfEquipment('server-tower'), 0);
+  assert.equal(unitsOfEquipment('dell-t560'), 0);
+  assert.equal(unitsOfEquipment('supermicro-6049p'), 4);
 });
 
 test('équipements : la multiprise verticale prend la hauteur de la baie', () => {
@@ -155,12 +181,12 @@ test('équipements : la multiprise verticale prend la hauteur de la baie', () =>
 
 test('équipements : une façade trop chargée est refusée avec un message clair', async () => {
   const { clearLayoutCache } = await import('../render/equipment/layout.mjs');
-  const spec = EQUIPMENT['access-switch-48'];
+  const spec = EQUIPMENT['cisco-c9200l'];
   const original = spec.front;
   try {
     spec.front = [{ ports: 'rj45', count: 48, rows: 2, scale: 1 }];
     clearLayoutCache();
-    assert.throws(() => equipmentLayout('access-switch-48'), /dépasse/);
+    assert.throws(() => equipmentLayout('cisco-c9200l'), /dépasse/);
   } finally {
     spec.front = original;
     clearLayoutCache();

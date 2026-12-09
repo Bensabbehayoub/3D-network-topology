@@ -26,6 +26,18 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** Hauteur des patins sous un boîtier posé (comme deviceModels.mjs). */
 const FEET = 0.02;
 
+/**
+ * Écrit `text` à partir de (x, y) en réduisant la police jusqu'à ce qu'il tienne dans `maxWidth` pixels :
+ * les noms de modèles réels (« Quantum Spark 1600 ») sont plus longs que la zone d'identité d'une façade 1U.
+ */
+function fitText(g, text, x, y, maxWidth, weight, size) {
+  if (!text) return;
+  let px = Math.max(6, Math.round(size));
+  g.font = `${weight} ${px}px ${FONT}`;
+  while (px > 6 && g.measureText(text).width > maxWidth) { px -= 1; g.font = `${weight} ${px}px ${FONT}`; }
+  g.fillText(text, x, y);
+}
+
 // ------------------------------------------------------------------ finitions
 
 /** Finition : matériau du boîtier, dégradé de la façade, encre, et réglages de la façade imprimée. */
@@ -110,11 +122,12 @@ function faceTexture(layout) {
     const left = px(-layout.width / 2 + 0.09);
     g.textBaseline = 'alphabetic';
     g.fillStyle = style.ink;
-    g.font = `800 ${Math.round(Math.min(H * 0.22, 0.045 * unit))}px ${FONT}`;
-    g.fillText(layout.brand, left, Math.round(H * (layout.height > 0.3 ? 0.3 : 0.42)));
+    // Zone d'identité : de la gauche jusqu'au premier bloc de la façade (ou 0,28 unité au plus).
+    const firstBlock = layout.blocks.length ? Math.min(...layout.blocks.map((b) => b.x0)) : -layout.width / 2 + 0.4;
+    const identWidth = Math.max(0.12, Math.min(0.28, firstBlock - (-layout.width / 2 + 0.09) - 0.02)) * unit;
+    fitText(g, layout.brand, left, Math.round(H * (layout.height > 0.3 ? 0.3 : 0.42)), identWidth, 800, Math.min(H * 0.22, 0.045 * unit));
     g.fillStyle = style.muted;
-    g.font = `600 ${Math.round(Math.min(H * 0.16, 0.034 * unit))}px ${FONT}`;
-    g.fillText(layout.label, left, Math.round(H * (layout.height > 0.3 ? 0.42 : 0.6)));
+    fitText(g, layout.label, left, Math.round(H * (layout.height > 0.3 ? 0.42 : 0.6)), identWidth, 600, Math.min(H * 0.16, 0.034 * unit));
     g.font = `600 ${Math.round(Math.min(H * 0.1, 0.02 * unit))}px ${FONT}`;
     for (const led of layout.status) g.fillText(led.role.toUpperCase(), px(led.x) - 0.014 * unit, py(led.y) + H * 0.13);
     // Plaques de cartes, grilles d'aération, enfoncements.
@@ -526,11 +539,9 @@ function buildDesktop(layout, spec) {
       g.fillStyle = layout.accent;
       g.fillRect(W * 0.04, H * 0.18, 6, H * 0.64);
       g.fillStyle = style.ink;
-      g.font = `800 ${Math.round(H * 0.24)}px ${FONT}`;
-      g.fillText(layout.brand, W * 0.08, H * 0.42);
+      fitText(g, layout.brand, W * 0.08, H * 0.42, W * 0.6, 800, H * 0.24);
       g.fillStyle = style.muted;
-      g.font = `600 ${Math.round(H * 0.18)}px ${FONT}`;
-      g.fillText(layout.label, W * 0.08, H * 0.68);
+      fitText(g, layout.label, W * 0.08, H * 0.68, W * 0.88, 600, H * 0.18);
       g.font = `600 ${Math.round(H * 0.1)}px ${FONT}`;
       layout.status.forEach((led, i) => g.fillText(led.role.toUpperCase(), ((led.x + width / 2) / width) * W - 8, H * 0.92 - (i % 2) * 0));
     }),
@@ -599,11 +610,9 @@ function buildTower(layout, spec) {
       g.fillStyle = layout.accent;
       g.fillRect(W * 0.06, H * 0.05, W * 0.05, H * 0.06);
       g.fillStyle = '#dfe3ea';
-      g.font = `800 ${Math.round(W * 0.09)}px ${FONT}`;
-      g.fillText(layout.brand, W * 0.14, H * 0.1);
+      fitText(g, layout.brand, W * 0.14, H * 0.1, W * 0.8, 800, W * 0.09);
       g.fillStyle = '#8a94a6';
-      g.font = `600 ${Math.round(W * 0.07)}px ${FONT}`;
-      g.fillText(layout.label, W * 0.14, H * 0.145);
+      fitText(g, layout.label, W * 0.14, H * 0.145, W * 0.8, 600, W * 0.07);
       g.fillStyle = 'rgba(0,0,0,0.6)'; // grille d'aération du bas
       for (let y = H * 0.9; y < H * 0.97; y += 8) g.fillRect(W * 0.12, y, W * 0.76, 4);
     }),
@@ -648,10 +657,98 @@ function buildAccessPoint(layout) {
   return group;
 }
 
+/** laptop : ordinateur portable ouvert — socle et clavier, écran incliné vers l'arrière, marque sous l'écran. */
+function buildLaptop(layout) {
+  const root = new THREE.Group();
+  const { width, depth } = layout;
+  const style = finishOf(layout);
+  const baseHeight = 0.035;
+  const base = new THREE.Mesh(roundedBox(width, baseHeight, depth, 0.012), style.body());
+  base.position.y = 0; // posé à plat sur la tablette
+  root.add(base);
+  const keyboard = new THREE.Mesh(GEO.plane(), shared('eq:m:keyboard', () => standard(0xffffff, {
+    map: canvasTexture('eq:t:keyboard', 512, 256, (g, W, H) => {
+      g.fillStyle = '#16181c'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#2b2f36';
+      for (let row = 0; row < 5; row += 1) for (let col = 0; col < 14; col += 1) g.fillRect(16 + col * 34.5, 14 + row * 30, 28, 24);
+      g.fillStyle = '#23262c'; g.fillRect(W * 0.36, H * 0.72, W * 0.28, H * 0.22); // pavé tactile (sous le clavier)
+    }),
+    roughness: 0.8,
+  })));
+  keyboard.rotation.x = -Math.PI / 2;
+  keyboard.scale.set(width * 0.9, depth * 0.78, 1);
+  keyboard.position.set(0, baseHeight + 0.001, depth * 0.06);
+  root.add(keyboard);
+  // Écran : charnière au fond du socle, ouvert à 100°.
+  const lidLength = Math.min(layout.height - baseHeight - FEET, depth * 0.95);
+  const hinge = new THREE.Group();
+  hinge.position.set(0, baseHeight, -depth / 2 + 0.01);
+  hinge.rotation.x = -0.17; // ≈ 10° au-delà de la verticale
+  root.add(hinge);
+  const lid = new THREE.Mesh(roundedBox(width, lidLength, 0.018, 0.01), style.body());
+  lid.position.set(0, lidLength / 2, -0.009);
+  hinge.add(lid);
+  const screen = new THREE.Mesh(GEO.plane(), shared(`eq:m:laptopScreen:${layout.id}`, () => new THREE.MeshBasicMaterial({
+    map: canvasTexture(`eq:t:laptopScreen:${layout.id}`, 512, Math.round(512 * (lidLength / width)), (g, W, H) => {
+      const gradient = g.createLinearGradient(0, 0, W, H);
+      gradient.addColorStop(0, '#0b3b66'); gradient.addColorStop(1, '#0f766e');
+      g.fillStyle = '#0a0a0c'; g.fillRect(0, 0, W, H);
+      g.fillStyle = gradient; g.fillRect(W * 0.04, H * 0.05, W * 0.92, H * 0.82);
+      g.fillStyle = '#e5e7eb';
+      fitText(g, layout.brand, W * 0.06, H * 0.96, W * 0.5, 700, H * 0.08);
+    }),
+    toneMapped: false,
+  })));
+  screen.scale.set(width - 0.02, lidLength - 0.02, 1);
+  screen.position.set(0, lidLength / 2, 0.0015);
+  hinge.add(screen);
+  return { group: root, leds: null };
+}
+
+/** phone : téléphone IP de bureau — socle, façade inclinée (écran, clavier), combiné à gauche. */
+function buildPhone(layout) {
+  const root = new THREE.Group();
+  const { width, height, depth } = layout;
+  const style = finishOf(layout);
+  const base = new THREE.Mesh(roundedBox(width, 0.05, depth, 0.02), style.body()); // roundedBox part de y = 0
+  root.add(base);
+  const tilt = 0.95; // façade inclinée à ≈ 55° de l'horizontale
+  const panelLength = Math.min(depth * 0.95, (height - 0.05) / Math.sin(tilt));
+  const holder = new THREE.Group();
+  holder.position.set(0, 0.05, depth / 2 - 0.02);
+  holder.rotation.x = tilt; // la façade monte vers l’arrière
+  root.add(holder);
+  const panel = new THREE.Mesh(roundedBox(width, 0.03, panelLength, 0.015), style.body());
+  panel.position.set(0, 0.015, -panelLength / 2);
+  holder.add(panel);
+  const face = new THREE.Mesh(GEO.plane(), shared(`eq:m:phoneFace:${layout.id}`, () => standard(0xffffff, {
+    map: canvasTexture(`eq:t:phoneFace:${layout.id}`, 384, Math.round(384 * (panelLength / width)), (g, W, H) => {
+      g.fillStyle = style.face[1]; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#0b1220'; g.fillRect(W * 0.32, H * 0.06, W * 0.62, H * 0.38); // écran
+      g.fillStyle = '#38bdf8'; g.fillRect(W * 0.35, H * 0.1, W * 0.3, H * 0.04);
+      g.fillStyle = '#334155';
+      for (let row = 0; row < 4; row += 1) for (let col = 0; col < 3; col += 1) g.fillRect(W * (0.46 + col * 0.14), H * (0.52 + row * 0.1), W * 0.1, H * 0.07); // clavier
+      g.fillStyle = style.ink;
+      fitText(g, layout.brand, W * 0.34, H * 0.97, W * 0.6, 700, H * 0.06);
+    }),
+    roughness: 0.6,
+  })));
+  face.rotation.x = -Math.PI / 2;
+  face.scale.set(width - 0.02, panelLength - 0.02, 1);
+  face.position.set(0, 0.031, -panelLength / 2);
+  holder.add(face);
+  // Combiné posé sur la gauche de la façade.
+  const handset = new THREE.Mesh(roundedBox(width * 0.22, 0.04, panelLength * 0.9, 0.018), style.body());
+  handset.position.set(-width / 2 + width * 0.14, 0.05, -panelLength / 2);
+  holder.add(handset);
+  return { group: root, leds: null };
+}
+
 const FAMILY_BUILDERS = {
   appliance: buildAppliance, modular: buildAppliance, server: buildServer, patch: buildPatch, fiber: buildPatch,
   cable: buildCableManager, shelf: buildShelf, ups: buildUps, pdu: buildPdu,
   desktop: (layout, spec) => buildDesktop(layout, spec), tower: (layout, spec) => buildTower(layout, spec), ap: buildAccessPoint,
+  laptop: (layout) => buildLaptop(layout), phone: (layout) => buildPhone(layout),
 };
 
 // ------------------------------------------------------------------ point d'entrée

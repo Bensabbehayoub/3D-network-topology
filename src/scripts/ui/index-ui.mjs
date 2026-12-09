@@ -29,6 +29,7 @@ import { initLabHud } from './labHud.mjs';
 import { initMissions } from './missions.mjs';
 import { initPacketLegend } from './packetLegend.mjs';
 import { initTechPanel } from './techPanel.mjs';
+import { initSurveillancePanel } from './surveillancePanel.mjs';
 
 registerStrings({
   fr: {
@@ -65,6 +66,7 @@ export function initUI(app) {
   app.editor = initEditorPanel(app);
   app.missions = initMissions(app);
   app.labHud = initLabHud(app);
+  app.surveillance = initSurveillancePanel(app);
 
   applyI18n(document);
 }
