@@ -3,7 +3,10 @@
 //   - voyant de LIEN : vert si un câble est branché et le lien négocié à 1 Gb/s ou plus,
 //     orange en dessous (100 Mb/s : une carte ou le câble bride le lien), éteint sans câble ou
 //     si le port est éteint (shutdown), orange clignotant si le port est bloqué (err-disabled) ;
-//   - voyant d'ACTIVITÉ : clignote pendant qu'une trame part ou arrive sur ce port.
+//   - voyant d'ACTIVITÉ : clignote pendant qu'une trame part ou arrive sur ce port ;
+//   - un câble qu'on vient de brancher (labBuild.mjs) : les voyants de ses deux ports restent éteints
+//     le temps de l'auto-négociation, passent à l'orange, puis prennent la couleur du lien. Un câble
+//     présent au chargement du scénario est déjà négocié.
 //
 // La règle elle-même est dans deviceLayout.mjs (portLedState, testée sans navigateur). Ici, on
 // suit les évènements de la simulation et on recolore les voyants (InstancedMesh construites
@@ -25,19 +28,30 @@ export function createPortLeds(render, sim) {
   let cabled = new Map();    // 'equipement:interface' -> id du lien
   const activeUntil = new Map(); // 'equipement:interface' -> date simulée de fin d'activité
   const shown = new Map();   // mesh -> tableau des couleurs affichées (évite les mises à jour inutiles)
+  const pluggedAt = new Map(); // 'equipement:interface' -> instant réel du branchement (câble tout neuf)
+  let known = null; // câbles du scénario affiché : { id du scénario, paires 'a|b' }
   let elapsed = REFRESH;
   let realClock = 0;
 
+  const pairOf = (link) => [link.a, link.b].sort().join('|');
   function index(scenario) {
     ends = new Map();
     cabled = new Map();
     activeUntil.clear();
     shown.clear();
-    for (const link of (scenario && scenario.links) || []) {
+    const links = (scenario && scenario.links) || [];
+    // Même scénario, un câble de plus (on vient de le brancher) : ses ports négocient.
+    // (Le premier geste ouvre un brouillon de l'éditeur : « ping » devient « ping-modifie », c'est le même réseau.)
+    const id = String((scenario && scenario.id) || '').replace(/-modifie$/, '');
+    const same = known && known.id === id;
+    for (const key of [...pluggedAt.keys()]) if (!same) pluggedAt.delete(key);
+    for (const link of links) {
       ends.set(link.id, [link.a, link.b]);
       cabled.set(link.a, link.id);
       cabled.set(link.b, link.id);
+      if (same && !known.pairs.has(pairOf(link))) { pluggedAt.set(link.a, realClock); pluggedAt.set(link.b, realClock); }
     }
+    known = { id, pairs: new Set(links.map(pairOf)) };
   }
 
   /** Une trame part sur un lien : les ports des deux extrémités s'animent pendant son passage. */
@@ -79,6 +93,7 @@ export function createPortLeds(render, sim) {
           active: now < (activeUntil.get(key) || 0),
           simNow: now,
           realNow: realClock,
+          pluggedFor: pluggedAt.has(key) ? realClock - pluggedAt.get(key) : Infinity,
         });
         for (const i of slots.link) changed = setColor(leds.mesh, colors, i, state.link) || changed;
         for (const i of slots.act) changed = setColor(leds.mesh, colors, i, state.act) || changed;
