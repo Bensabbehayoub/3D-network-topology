@@ -304,6 +304,7 @@ export function createLab(render, sim) {
       group.rotation.y = (item.rot * Math.PI) / 180;
       castShadows(group);
       addContactShadow(group, { opacity: 0.5, spread: 1.2 });
+      group.userData.layoutId = item.id;
       furniture.add(group);
       const box = footprint(item);
       obstacles.push(box);
@@ -589,9 +590,10 @@ export function createLab(render, sim) {
   function applyCamera() {
     // Pendant un geste, Steve fait un pas, se penche ou s'accroupit (labHands.mjs, posture) : ses
     // yeux suivent, sans changer sa place dans la salle (il se redresse ensuite).
-    const { offset, pitch } = hands.posture;
+    // Il tourne aussi la tête vers ce qu'il fait (la vis qu'il serre) : `yaw`.
+    const { offset, pitch, yaw } = hands.posture;
     camera.position.copy(position).add(offset);
-    camera.rotation.set(Math.max(-1.45, Math.min(1.45, look.pitch + pitch)), look.yaw, 0, 'YXZ');
+    camera.rotation.set(Math.max(-1.45, Math.min(1.45, look.pitch + pitch)), look.yaw + yaw, 0, 'YXZ');
   }
 
   const baseFov = camera.fov;
@@ -724,7 +726,7 @@ export function createLab(render, sim) {
    */
   function holdDevice(def, from = null) {
     if (!def) { hands.setHeld(null); return; }
-    const model = render.createDeviceModel({ ...def, id: 'en-main' });
+    const model = render.createDeviceModel({ ...def, id: 'en-main', looseScrews: true }); // ses vis se serrent au montage
     model.scale.setScalar(LAB_SCALE);
     model.traverse((child) => { child.raycast = () => {}; });
     let start = null;
@@ -739,9 +741,22 @@ export function createLab(render, sim) {
    * Pose ce que Steve porte : les mains l'amènent jusqu'à sa silhouette (aperçu) par un geste en
    * plusieurs étapes (approche, alignement, descente, relâchement : gestures.mjs). `rack` : il
    * s'installe dans une baie, donc arrive PAR L'AVANT et glisse le long des rails jusqu'aux
-   * montants (sinon il se pose par le dessus). Retourne une promesse résolue à l'arrivée.
+   * montants, où Steve le visse (sinon il se pose par le dessus). Retourne une promesse résolue à l'arrivée.
    */
-  function dropHeld({ rack = false } = {}) {
+  /**
+   * Retire les plaques d'obturation des U `slot` … `slot + units - 1` de la baie `furnitureId`, le temps
+   * d'y glisser un équipement (la salle reconstruite après l'installation n'en met plus là).
+   */
+  function openRackSlot(furnitureId, slot, units = 1) {
+    const group = furniture.children.find((child) => child.userData.layoutId === furnitureId);
+    const plates = group && group.userData.blankPlates;
+    if (!plates) return;
+    const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    plates.userData.slots.forEach((u, i) => { if (u >= slot && u < slot + units) plates.setMatrixAt(i, none); });
+    plates.instanceMatrix.needsUpdate = true;
+  }
+
+  function dropHeld({ rack = false, furniture: furnitureId = null, slot = null, units = 1 } = {}) {
     const object = hands.heldObject;
     const model = ghost.visible && ghost.children[0];
     if (!object || !model) return Promise.resolve();
@@ -757,7 +772,8 @@ export function createLab(render, sim) {
       approach = front.multiplyScalar(depth + 0.06).toArray();
     }
     ghost.visible = false; // la silhouette s'efface : on voit l'objet et les mains arriver à sa place
-    return hands.dropTo(place, { approach });
+    if (rack && furnitureId && slot) openRackSlot(furnitureId, slot, units); // on retire la plaque d'obturation
+    return hands.dropTo(place, { approach, screw: rack }); // en baie : butée, puis les quatre vis
   }
   /**
    * Câble en main (type `cableId`, ou null), branché par un bout ou non. `from` : ce premier bout,

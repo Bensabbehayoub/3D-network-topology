@@ -28,11 +28,17 @@
 //     dans l'axe, marque un temps d'arrêt, l'enfonce jusqu'au clic, tire un peu pour vérifier
 //     qu'elle tient, la lâche ; DÉBRANCHER : il la pince, appuie sur le loquet et la retire
 //     (gestures.mjs, planPlug et planUnplug). La main est placée pour que la fiche qu'elle pince
-//     suive exactement le geste.
+//     suive exactement le geste ;
+//   - VISSER (baie) : l'équipement en butée contre les montants, la main gauche le retient pendant
+//     que la droite sort un tournevis de sa poche et serre les quatre vis des oreilles (chaque vis
+//     arrive sur la pointe aimantée, s'engage, tourne d'un quart de tour à chaque tour de poignet
+//     et rentre) ; deux vis posées, la gauche le lâche ; le tournevis retourne en poche.
+// Les moments qui se sentent (butée, vis serrée, clic d'une fiche) sont signalés par `onFeel` :
+// en VR, les manettes vibrent (src/scripts/xr/features.mjs, vibrate).
 // En VR (les manettes servent de mains) et en survol, elles sont masquées.
 
 import * as THREE from 'three';
-import { planPick, planPlace, planPlug, planUnplug, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from './gestures.mjs';
+import { planPick, planPlace, planPlug, planUnplug, planScrews, screwState, toolShare, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from './gestures.mjs';
 
 const shared = new Map();
 const once = (key, make) => { if (!shared.has(key)) shared.set(key, make()); return shared.get(key); };
@@ -227,6 +233,14 @@ const PINCH_FINGERS = {
 // Pendant le branchement, la main gauche (le rouleau) descend et s'écarte : on voit la prise.
 const COIL_ASIDE = new THREE.Vector3(-0.07, -0.13, 0.08);
 const PLUG_COMFORT = 0.5; // pour brancher, Steve se tient plus près (un seul bras, geste précis)
+const LEFT_ASIDE = new THREE.Vector3(-0.06, -0.2, 0.12); // main gauche libre pendant le vissage
+const GAZE_SHARE = 0.8; // il tourne la tête aux quatre cinquièmes vers ce qu'il fait (les yeux font le reste)
+const RACK_COMFORT = 0.48; // en baie, à la fin de l'insertion : les yeux à 48 cm de la façade (pour visser)
+// Tournevis tenu à pleine main (repère de la main) : manche dans le poing, tige vers l'avant ; la
+// position est celle de sa POINTE (le geste de vissage déplace la pointe).
+const DRIVER = { p: new THREE.Vector3(-0.012, -0.03, -0.2), r: new THREE.Euler(0, 0, 0.3) };
+const DRIVER_FINGERS = { curl: [0.86, 0.92, 0.95, 0.95], thumb: 0.65 };
+const POCKET = { p: new THREE.Vector3(0.3, -0.95, 0.02), r: new THREE.Euler(0.2, 0.16, -0.26) }; // main droite à la poche
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const RIGHT = new THREE.Vector3(1, 0, 0);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -257,7 +271,9 @@ export function createHands(camera, scene) {
   body.add(heldSlot);
   // Posture (lab.mjs l'ajoute à la caméra) : décalage des yeux (monde) et inclinaison de la tête
   // en plus du regard, pour garder l'objet au même endroit de l'écran pendant qu'on s'en approche.
-  const posture = { offset: new THREE.Vector3(), pitch: 0 };
+  const posture = { offset: new THREE.Vector3(), pitch: 0, yaw: 0 };
+  // Là où Steve regarde pendant un geste précis (la vis qu'il serre), ou null : il y tourne la tête.
+  let gaze = null;
   // { offset: Vector3, pitch, push: Vector3 } : la posture complète du geste en cours ; `push` :
   // le pas qui accompagne l'insertion (on pousse un équipement dans une baie en avançant avec lui).
   let stance = null;
@@ -302,6 +318,24 @@ export function createHands(camera, scene) {
   pinchPlug();
   plug.visible = false;
   let anchor = null; // fiche du premier bout, restée dans sa prise (monde)
+  // Tournevis cruciforme : pointe à l'origine, tige puis manche vers +z (vers la main).
+  const driver = new THREE.Group();
+  {
+    const steel = material('m:driverSteel', 0xb8bec6, { metalness: 0.9, roughness: 0.3 });
+    const shaft = new THREE.Mesh(once('g:driverShaft', () => new THREE.CylinderGeometry(0.0028, 0.0028, 0.075, 10).rotateX(Math.PI / 2).translate(0, 0, 0.0415)), steel);
+    const tip = new THREE.Mesh(once('g:driverTip', () => new THREE.ConeGeometry(0.0028, 0.008, 8).rotateX(-Math.PI / 2).translate(0, 0, 0.004)), steel);
+    const handle = new THREE.Mesh(once('g:driverHandle', () => new THREE.CylinderGeometry(0.0125, 0.0145, 0.1, 14).rotateX(Math.PI / 2).translate(0, 0, 0.129)), material('m:driverHandle', 0xf2b705, { roughness: 0.45 }));
+    const grip = new THREE.Mesh(once('g:driverGrip', () => new THREE.CylinderGeometry(0.0152, 0.0152, 0.045, 14).rotateX(Math.PI / 2).translate(0, 0, 0.14)), material('m:driverGrip', 0x1d1f22, { roughness: 0.9 }));
+    for (const part of [shaft, tip, handle, grip]) { part.renderOrder = 10; driver.add(part); }
+  }
+  driver.position.copy(DRIVER.p);
+  driver.rotation.copy(DRIVER.r);
+  driver.visible = false;
+  right.hand.add(driver);
+  const driverInverse = new THREE.Matrix4().compose(DRIVER.p, new THREE.Quaternion().setFromEuler(DRIVER.r), new THREE.Vector3(1, 1, 1)).invert();
+  let onFeel = null;
+  /** Un moment qui se sent (butée, vis serrée, clic) : en VR, les manettes vibrent. */
+  const feel = (kind) => { if (onFeel) onFeel(kind); };
   // Fiches lâchées dans leur prise, gardées le temps que la salle dessine le câble : { object, ms }
   const lingering = [];
   let cableColor = null;
@@ -364,11 +398,24 @@ export function createHands(camera, scene) {
   function updatePosture(dt, bend, insert) {
     if (bend === null) bendNow = Math.max(0, bendNow - dt / 520);
     else { bendNow = bend; insertNow = insert; }
+    // La tête : vers ce qu'il fait (gaze), sinon elle revient dans l'axe du regard.
+    let wantYaw = 0;
+    let wantPitch = null;
+    if (gaze) {
+      const to = gaze.clone().sub(eye);
+      const flat = Math.hypot(to.x, to.z) || 1e-6;
+      const yaw = Math.atan2(-to.x, -to.z);
+      const turn = Math.atan2(Math.sin(yaw - (headEuler.y - posture.yaw)), Math.cos(yaw - (headEuler.y - posture.yaw)));
+      wantYaw = clamp(turn, -0.9, 0.9) * GAZE_SHARE;
+      wantPitch = (Math.atan2(to.y, flat) - (headEuler.x - posture.pitch)) * GAZE_SHARE;
+    }
+    posture.yaw += (wantYaw - posture.yaw) * Math.min(1, dt / (gaze ? 260 : 320));
     if (!stance || bendNow <= 0) { if (bend === null && bendNow <= 0) { stance = null; insertNow = 0; } posture.offset.set(0, 0, 0); posture.pitch = 0; return; }
     const k = Math.min(1, dt / 50);
     const w = bend === null ? inOut(bendNow) : bendNow;
     posture.offset.lerp(stance.offset.clone().addScaledVector(stance.push, insertNow).multiplyScalar(w), k);
-    posture.pitch += (stance.pitch * w - posture.pitch) * k;
+    if (wantPitch !== null) posture.pitch += (wantPitch - posture.pitch) * Math.min(1, dt / 260);
+    else posture.pitch += (stance.pitch * w - posture.pitch) * k;
   }
 
   const decompose = (matrix) => {
@@ -466,17 +513,42 @@ export function createHands(camera, scene) {
   }
 
   /** Ce que les mains tiennent ou vont chercher, et à quel point (0 : pose de base, 1 : sur l'objet). */
+  const both = (w) => ({ [-1]: w, [1]: w });
   function gripSource() {
     if (dropping.length) {
       const drop = dropping[dropping.length - 1];
-      return { object: drop.object, weight: 1, fingers: drop.cue === 'release' ? OPEN : GRIP };
+      if (drop.screws && (drop.screwing || drop.screwDone)) {
+        // Vissage : la droite tient le tournevis ; la gauche retient l'équipement jusqu'à deux vis posées.
+        return { object: drop.object, weight: { [-1]: drop.leftFree ? 0 : 1, [1]: 0 }, fingers: GRIP, drop };
+      }
+      return { object: drop.object, weight: both(1), fingers: drop.cue === 'release' ? OPEN : GRIP, drop };
     }
     if (held && held.object.userData.grip) {
       const anim = held.anim;
-      if (anim && anim.cue === 'reach') return { object: held.object, weight: inOut(anim.step), fingers: OPEN };
-      return { object: held.object, weight: 1, fingers: GRIP };
+      if (anim && anim.cue === 'reach') return { object: held.object, weight: both(inOut(anim.step)), fingers: OPEN };
+      return { object: held.object, weight: both(1), fingers: GRIP };
     }
     return null;
+  }
+
+  /** Main droite au tournevis : de la poche aux vis, de vis en vis, puis retour en poche. */
+  function applyDriver(t, drop) {
+    const { screwing } = drop;
+    const at = screwing.at;
+    const world = new THREE.Matrix4().compose(new THREE.Vector3(...at.p), new THREE.Quaternion(...at.q), new THREE.Vector3(1, 1, 1));
+    const onScrew = decompose(new THREE.Matrix4().multiplyMatrices(bodyInverse, world).multiply(driverInverse));
+    const pocket = { p: POCKET.p, q: new THREE.Quaternion().setFromEuler(POCKET.r) };
+    const base = { p: t.p.clone(), q: t.q.clone() };
+    const { out, back } = toolShare(screwing.plan, screwing.elapsed);
+    // Aller : la main descend à la poche (tournevis caché), remonte avec lui. Retour : l'inverse.
+    let from = onScrew; let to = onScrew; let k = 1; let visible = true;
+    if (out < 1) { if (out < 0.5) { from = base; to = pocket; k = inOut(out * 2); visible = false; } else { from = pocket; to = onScrew; k = inOut((out - 0.5) * 2); } }
+    else if (back > 0) { if (back < 0.5) { from = onScrew; to = pocket; k = inOut(back * 2); } else { from = pocket; to = base; k = inOut((back - 0.5) * 2); visible = false; } }
+    t.p.copy(from.p).lerp(to.p, k);
+    t.q.copy(from.q).slerp(to.q, k);
+    driver.visible = visible;
+    if (visible) { t.curl = DRIVER_FINGERS.curl; t.thumb = DRIVER_FINGERS.thumb; }
+    t.locked = visible && out >= 1 && back <= 0;
   }
 
   function applyPose(dt, moving) {
@@ -500,16 +572,26 @@ export function createHands(camera, scene) {
       returning = plugging.unplug ? null : { targets: { 1: { ...t, p: t.p.clone(), q: t.q.clone() } }, t: 0, pull: new THREE.Vector3(0.03, -0.05, 0.12) };
     } else if (source) {
       source.object.updateMatrixWorld(true);
+      const snapshot = {};
       for (const side of [-1, 1]) {
+        const w = source.weight[side];
+        if (w <= 0) continue;
         const g = gripTarget(source.object, side);
         const t = targets[side];
-        t.p.lerp(g.p, source.weight);
-        t.q.slerp(g.q, source.weight);
-        t.curl = t.curl + (source.fingers.curl - t.curl) * source.weight;
-        t.thumb = t.thumb + (source.fingers.thumb - t.thumb) * source.weight;
-        t.locked = source.weight > 0.98;
+        t.p.lerp(g.p, w);
+        t.q.slerp(g.q, w);
+        t.curl = mixCurl(t.curl, source.fingers.curl, w);
+        t.thumb = t.thumb + (source.fingers.thumb - t.thumb) * w;
+        t.locked = w > 0.98;
+        snapshot[side] = { ...t, p: t.p.clone(), q: t.q.clone() };
       }
-      returning = { targets: { [-1]: { ...targets[-1], p: targets[-1].p.clone(), q: targets[-1].q.clone() }, [1]: { ...targets[1], p: targets[1].p.clone(), q: targets[1].q.clone() } }, t: 0 };
+      if (source.drop && source.drop.screwing) {
+        applyDriver(targets[1], source.drop);
+        // Deux vis posées, la main gauche lâche l'équipement et descend, hors du chemin du tournevis.
+        if (source.drop.leftFree) targets[-1].p.add(LEFT_ASIDE);
+      }
+      // Après un vissage, les mains sont déjà revenues : rien à retirer.
+      returning = Object.keys(snapshot).length && !(source.drop && source.drop.screws && (source.drop.screwing || source.drop.screwDone)) ? { targets: snapshot, t: 0 } : null;
     } else if (returning) {
       // Les mains viennent de lâcher : elles s'écartent de l'objet (vers l'extérieur, vers Steve)
       // et les bras retombent, sous le champ de vision ; puis les mains remontent, détendues.
@@ -609,9 +691,54 @@ export function createHands(camera, scene) {
     }
   }
 
+  /** Vissage en cours : la pointe du tournevis, les vis (cachées, sur la pointe, puis serrées). */
+  function animateScrews(drop, dt) {
+    const { screwing } = drop;
+    screwing.elapsed += dt;
+    const ms = screwing.elapsed;
+    screwing.at = samplePlan(screwing.plan, ms);
+    const tip = new THREE.Vector3(...screwing.at.p);
+    // Il regarde la vis qu'il serre (pas la poche : pendant l'outil et le rangement, la vis suivante).
+    gaze = (gaze || tip.clone()).lerp(tip, Math.min(1, dt / 120));
+    drop.screws.forEach((screw, i) => {
+      const { object, window: [start, end] } = screw;
+      object.visible = ms >= start;
+      if (!object.visible) return;
+      const state = screwState(screwing.plan, ms, i);
+      if (ms < end) {
+        // Sur la pointe aimantée, puis dans son trou : la tête suit la pointe.
+        object.position.copy(object.parent.worldToLocal(tip.clone().addScaledVector(drop.out, -screw.half)));
+      } else {
+        object.position.copy(screw.rest.p);
+        if (!screw.snug) { screw.snug = true; feel('snug'); }
+      }
+      object.quaternion.copy(screw.rest.q).multiply(new THREE.Quaternion().setFromAxisAngle(Z_AXIS, -state.angle));
+    });
+    if (screwState(screwing.plan, ms, Math.min(1, drop.screws.length - 1)).share >= 1) drop.leftFree = true;
+    if (screwing.at.done) {
+      drop.screwing = null;
+      drop.screwDone = true;
+      driver.visible = false;
+      gaze = null;
+    }
+  }
+
   function animateDrops(dt) {
     for (let i = dropping.length - 1; i >= 0; i -= 1) {
       const drop = dropping[i];
+      if (drop.screwing) { animateScrews(drop, dt); continue; }
+      if (drop.stopAt !== null && !drop.stopped && drop.elapsed + dt >= drop.stopAt) {
+        // En butée contre les montants : on le sent, puis on visse.
+        drop.stopped = true;
+        feel('stop');
+        if (drop.screws && !drop.screwDone) {
+          drop.elapsed = drop.stopAt;
+          applyGesture(drop.object, drop);
+          drop.object.updateMatrixWorld(true);
+          drop.screwing = { plan: drop.screwPlan, elapsed: 0, at: samplePlan(drop.screwPlan, 0) };
+          continue;
+        }
+      }
       drop.elapsed += dt;
       applyGesture(drop.object, drop);
       if (drop.elapsed >= drop.plan.duration) {
@@ -635,6 +762,7 @@ export function createHands(camera, scene) {
     const at = samplePlan(plugging.plan, plugging.elapsed);
     plugging.at = at;
     plugging.weight = handShare(plugging.plan, plugging.elapsed);
+    if (!plugging.unplug && at.phase === 'clic' && !plugging.clicked) { plugging.clicked = true; feel('click'); }
     if (plugging.unplug && at.cue !== 'reach' && plug.parent !== right.hand) {
       right.hand.attach(plug); // pincée : elle suit maintenant la main
     }
@@ -665,6 +793,39 @@ export function createHands(camera, scene) {
     return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new THREE.Vector3().crossVectors(z, x), z));
   }
 
+  /**
+   * Les vis d'un équipement posé en baie (pièces à part : `looseScrews`) et le geste qui les serre :
+   * côté droit d'abord (en bas puis en haut), puis côté gauche (en haut puis en bas). `to` : sa place.
+   */
+  function screwsOf(object, to) {
+    object.updateMatrixWorld(true);
+    const inverse = object.matrixWorld.clone().invert();
+    const final = decompose(to);
+    const out = new THREE.Vector3(0, 0, 1).applyQuaternion(final.q).normalize();
+    const screws = [];
+    object.traverse((child) => {
+      if (!child.userData.screw || !child.userData.keep) return;
+      const world = new THREE.Matrix4().multiplyMatrices(to, new THREE.Matrix4().multiplyMatrices(inverse, child.matrixWorld));
+      const center = new THREE.Vector3().setFromMatrixPosition(world);
+      const half = 0.005 * final.s.x; // demi-épaisseur de la tête (GEO.screw : 1 cm, à l'échelle de l'équipement)
+      screws.push({ object: child, rest: { p: child.position.clone(), q: child.quaternion.clone() }, half, head: center.clone().addScaledVector(out, half), snug: false });
+    });
+    if (!screws.length) return {};
+    const side = (screw) => screw.head.clone().applyMatrix4(bodyInverse).x;
+    const middle = screws.reduce((sum, screw) => sum + side(screw), 0) / screws.length;
+    const right = screws.filter((screw) => side(screw) >= middle).sort((a, b) => a.head.y - b.head.y);
+    const left = screws.filter((screw) => side(screw) < middle).sort((a, b) => b.head.y - a.head.y);
+    const ordered = [...right, ...left];
+    const plan = planScrews({ screws: ordered.map((screw) => screw.head.toArray()), out: out.toArray(), q: (() => { const q = plugQuat(out); return [q.x, q.y, q.z, q.w]; })() });
+    // Fenêtre de chaque vis : de son approche (elle arrive sur la pointe) à son dernier tour de poignet.
+    ordered.forEach((screw, i) => {
+      const own = plan.keys.map((key, k) => ({ key, k })).filter(({ key }) => key.screw === i);
+      const twists = own.filter(({ key }) => key.cue === 'twist');
+      screw.window = [plan.keys[own[0].k - 1].at, twists[twists.length - 1].key.at];
+    });
+    return { screws: ordered, screwPlan: plan, out, leftFree: false, screwing: null, screwDone: false };
+  }
+
   /** Le geste en cours dit où en est le corps (0 … 1), ou null s'il n'y en a pas. */
   function gestureBend() {
     if (plugging) return [bodyBend(plugging.plan, plugging.elapsed), 0];
@@ -692,6 +853,8 @@ export function createHands(camera, scene) {
         insertNow = 0;
         posture.offset.set(0, 0, 0);
         posture.pitch = 0;
+        posture.yaw = 0;
+        gaze = null;
         // Mains masquées (VR, survol) : une prise en cours se termine tout de suite, l'objet passe dans
         // le repère de Steve (sinon il resterait affiché à sa place d'origine).
         if (held && (held.anim || held.settle)) {
@@ -704,6 +867,7 @@ export function createHands(camera, scene) {
         }
         returning = null;
         if (plugging) { pinchPlug(); endPlug(); } // VR, survol : le branchement se fait sans geste
+        driver.visible = false;
         if (hanging) hanging.mesh.visible = false;
         if (lead) lead.visible = false;
         if (anchor) anchor.visible = false;
@@ -752,6 +916,8 @@ export function createHands(camera, scene) {
       if (!object) { if (pose === 'hold') pose = 'idle'; return; }
       placeBody();
       measureGrip(object);
+      // Un équipement de baie se porte sans ses vis : elles arrivent au montage (dropTo, `screw`).
+      object.traverse((child) => { if (child.userData.screw && child.userData.keep) child.visible = false; });
       let box = new THREE.Box3().setFromObject(object);
       const size = box.getSize(new THREE.Vector3());
       const realSize = size.toArray(); // taille réelle (m) : indice du poids pour le geste
@@ -790,7 +956,7 @@ export function createHands(camera, scene) {
      * décalage (monde, m) du point d'où il arrive à sa place, par défaut au-dessus. Retourne une
      * promesse résolue à l'arrivée (l'objet est alors retiré).
      */
-    dropTo(to, { approach = null } = {}) {
+    dropTo(to, { approach = null, screw = false } = {}) {
       if (!held) return Promise.resolve();
       const { object } = held;
       held = null;
@@ -805,12 +971,28 @@ export function createHands(camera, scene) {
       // de la table), se penche ou s'accroupit, et se redresse quand ses mains ont lâché.
       placeBody();
       const arrive = target.p.clone();
-      const inward = approach ? new THREE.Vector3(...approach) : null;
-      if (inward) arrive.add(inward);
-      stance = stanceFor(arrive, inward && inward.negate());
-      return new Promise((resolve) => {
-        dropping.push({ object, plan: gesture, elapsed: 0, from: from.s, to: target.s, cue: 'reach', step: 0, resolve });
-      });
+      if (approach) {
+        // En baie : Steve se place devant le point d'approche, puis avance avec l'équipement qu'il
+        // pousse, jusqu'à avoir sa façade à bout de bras (il va la visser) — pas plus loin.
+        const out = new THREE.Vector3(...approach);
+        const travel = out.length();
+        out.normalize();
+        arrive.addScaledVector(out, travel);
+        const front = target.p.clone().addScaledVector(out, Math.max(0, travel - 0.06) / 2);
+        const before = stanceFor(arrive);
+        const after = stanceFor(front, null, RACK_COMFORT);
+        const push = after.offset.clone().sub(before.offset).setY(0);
+        if (push.dot(out) > 0) push.set(0, 0, 0); // jamais en reculant
+        stance = { offset: before.offset, pitch: after.pitch, push };
+      } else stance = stanceFor(arrive);
+      const drop = { object, plan: gesture, elapsed: 0, from: from.s, to: target.s, cue: 'reach', step: 0, resolve: null, stopAt: null, screws: null };
+      if (approach) {
+        // En baie : la butée à la fin de la descente (on la sent), puis le vissage.
+        const push = gesture.keys.find((k) => k.phase === 'descente');
+        drop.stopAt = push ? push.at : null;
+        if (screw) Object.assign(drop, screwsOf(object, to));
+      }
+      return new Promise((resolve) => { drop.resolve = resolve; dropping.push(drop); });
     },
     /** L'objet porté, ou null. */
     get heldObject() { return held ? held.object : null; },
@@ -827,7 +1009,10 @@ export function createHands(camera, scene) {
      */
     plug(frame, { unplug = false } = {}) {
       endPlug();
-      if (!enabled || !cableColor || !frame) return Promise.resolve();
+      if (!enabled || !cableColor || !frame) {
+        if (frame && !unplug) feel('click'); // VR : pas de geste, mais le clic se sent
+        return Promise.resolve();
+      }
       placeBody();
       const q = plugQuat(frame.out);
       const out = frame.out.clone().normalize();
@@ -847,6 +1032,8 @@ export function createHands(camera, scene) {
         plugging = { plan, elapsed: 0, unplug, at: null, weight: 0, resolve };
       });
     },
+    /** fn(kind) appelé aux moments qui se sentent : 'stop' (butée en baie), 'snug' (vis serrée), 'click' (fiche enfoncée). */
+    set onFeel(fn) { onFeel = typeof fn === 'function' ? fn : null; },
     /** Un branchement est en cours. */
     get plugging() { return !!plugging; },
     /**

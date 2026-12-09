@@ -1,7 +1,7 @@
 // Gestes de Steve en images clés (src/scripts/render/gestures.mjs) : données et calculs purs, sans navigateur.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EASE, weightClass, slerp, planPick, planPlace, planPlug, planUnplug, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from '../render/gestures.mjs';
+import { EASE, weightClass, slerp, planPick, planPlace, planPlug, planUnplug, planScrews, screwState, toolShare, SCREW_TRAVEL, SCREW_TWISTS, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from '../render/gestures.mjs';
 
 const ID = [0, 0, 0, 1];
 const TURN = [0, Math.SQRT1_2, 0, Math.SQRT1_2]; // un quart de tour autour de la verticale
@@ -179,4 +179,39 @@ test('débrancher : la main pince la fiche dans la prise, appuie sur le loquet, 
   assert.equal(handShare(plan, before), 1, 'la main tient la fiche pendant le retrait');
   assert.equal(handShare(plan, plan.duration), 0, 'puis reprend sa place, la fiche entre les doigts');
   assert.equal(bodyBend(plan, plan.duration), 0, 'Steve s\'est redressé');
+});
+
+test('visser : le tournevis sort de la poche, serre les quatre vis une à une, puis y retourne', () => {
+  const heads = [[0.4, -0.6, -0.7], [0.4, -0.5, -0.7], [-0.4, -0.5, -0.7], [-0.4, -0.6, -0.7]];
+  const plan = planScrews({ screws: heads, out: OUT, q: ID });
+  assert.deepEqual(phases(plan), ['outil', 'approche', 'engagement', 'vissage', 'retrait', 'rangement']);
+  assert.equal(plan.keys.filter((k) => k.phase === 'engagement').length, 4, 'une fois par vis');
+  assert.equal(plan.keys.filter((k) => k.cue === 'twist').length, 4 * SCREW_TWISTS);
+  assert.equal(toolShare(plan, 0).out, 0);
+  assert.equal(toolShare(plan, plan.duration).back, 1);
+  heads.forEach((head, i) => {
+    const own = plan.keys.filter((k) => k.screw === i);
+    const engage = own.find((k) => k.phase === 'engagement');
+    assert.ok(Math.abs(engage.p[2] - (head[2] + SCREW_TRAVEL)) < 1e-9, 'la vis dépasse avant d\'être serrée');
+    const twists = own.filter((k) => k.cue === 'twist');
+    assert.ok(near(twists.at(-1).p, head), 'serrée : la tête au ras de l\'oreille');
+    // Elle tourne pendant les tours de poignet, pas quand le poignet revient.
+    const firstTwist = twists[0];
+    const before = plan.keys[plan.keys.indexOf(firstTwist) - 1].at;
+    assert.equal(screwState(plan, before, i).share, 0);
+    if (SCREW_TWISTS > 1) {
+      const regrip = own.find((k) => k.cue === 'regrip');
+      const regripStart = plan.keys[plan.keys.indexOf(regrip) - 1].at;
+      assert.equal(screwState(plan, regripStart, i).angle, screwState(plan, regrip.at, i).angle, 'le poignet revient sans la vis');
+    }
+    const done = screwState(plan, twists.at(-1).at, i);
+    assert.equal(done.share, 1);
+    // Un demi-tour au total : l'empreinte cruciforme finit comme sur l'équipement installé.
+    assert.ok(Math.abs(done.angle % (Math.PI / 2)) < 1e-9 || Math.abs((done.angle % (Math.PI / 2)) - Math.PI / 2) < 1e-9);
+  });
+  // Les vis se serrent dans l'ordre donné.
+  const ends = heads.map((h, i) => plan.keys.filter((k) => k.screw === i).at(-1).at);
+  assert.deepEqual([...ends].sort((a, b) => a - b), ends);
+  // Toujours dans l'axe des vis : la pointe ne quitte jamais leur plan de plus de 5 cm.
+  for (const at of track(plan)) assert.ok(along(at.p) <= 0.05 + 1e-9 && along(at.p) >= -1e-9);
 });
