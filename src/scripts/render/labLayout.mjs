@@ -49,6 +49,16 @@ export const FURNITURE = Object.freeze({
   table: { kind: 'table', spots: 2, size: [1.6, 0.7], name: { fr: 'Table de laboratoire', en: 'Lab bench' },
     description: { fr: 'Table pour les boîtiers de bureau : deux places (petit switch, petit pare-feu).', en: 'Bench for desktop boxes: two places (small switch, small firewall).' } },
 });
+/**
+ * Place gardée derrière un équipement de baie (m) : câbles et circulation d'air. Même règle que la
+ * salle des équipements (equipment/rackPlan.mjs, canPlaceInRack). La façade est à 6 cm de celle de la baie.
+ */
+export const RACK_REAR_SPACE = 0.25;
+const RACK_FRONT_INSET = 0.06;
+/** Profondeur (m) qu'un équipement peut avoir dans une baie de ce type (rails et place à l'arrière). */
+export const rackDepthOf = (spec) => spec.size[1] - RACK_REAR_SPACE;
+/** Profondeur réelle d'un équipement dans la salle (m). */
+export const depthOf = (def) => deviceLayout(def).depth * LAB_SCALE;
 /** Profondeur réelle du plateau d'un bureau (le reste de `size` est la place du fauteuil). */
 const DESK_DEPTH = 0.75;
 
@@ -144,7 +154,8 @@ export function contentsOf(layout, furnitureId) {
  * Peut-on installer l'équipement `def` sur le meuble `furnitureId`, à l'emplacement `slot`
  * (baie : premier U occupé, compté de 1 en partant du bas ; bureau : 0 ; table : 0 ou 1) ?
  * `devices` : définitions des équipements du scénario (pour la taille de ceux déjà installés).
- * @returns {{ ok: boolean, reason?: 'kind'|'range'|'taken' }}
+ * Baie : refusé aussi si l'équipement est plus profond que ses rails (`depth`).
+ * @returns {{ ok: boolean, reason?: 'kind'|'range'|'taken'|'depth' }}
  */
 export function canMount(layout, devices, def, furnitureId, slot) {
   const item = layout.furniture.find((f) => f.id === furnitureId);
@@ -155,6 +166,7 @@ export function canMount(layout, devices, def, furnitureId, slot) {
   if (spec.kind === 'rack') {
     const units = unitsOf(def);
     if (!Number.isInteger(slot) || slot < 1 || slot + units - 1 > spec.units) return { ok: false, reason: 'range' };
+    if (depthOf(def) > rackDepthOf(spec) + 1e-9) return { ok: false, reason: 'depth' };
     for (const other of others) {
       const otherDef = devices.find((d) => d.id === other.deviceId);
       const otherUnits = otherDef ? unitsOf(otherDef) : 1;
@@ -205,7 +217,7 @@ export function mountPose(layout, def) {
   let local;
   if (spec.kind === 'rack') {
     // Façade de l'équipement au ras de la façade de la baie.
-    const front = spec.size[1] / 2 - 0.06;
+    const front = spec.size[1] / 2 - RACK_FRONT_INSET;
     const tray = needsTray(def) ? 0.012 : 0; // posé sur la tablette
     local = [0, spec.firstU + (mount.slot - 1) * RACK_UNIT + tray, front - (dims.depth * LAB_SCALE) / 2];
   } else if (spec.kind === 'desk') {

@@ -55,6 +55,10 @@ const REACH = 4; // portée du viseur (m)
 /** Les paquets circulent en hauteur (chemins de câbles) : on les vise de plus loin, pour les inspecter. */
 const PACKET_REACH = 12;
 const BODY_RADIUS = 0.28;
+// Champ de vision vertical à la première personne (degrés) : plus large que la vue d'ensemble (50°),
+// comme dans un jeu à la première personne, pour que ce que Steve tient à bout de bras ne
+// remplisse pas l'écran et qu'il voie ses mains.
+const WALK_FOV = 60;
 const CATALOG_TYPES = ['host', 'server', 'switch', 'router', 'firewall'];
 
 const shared = new Map();
@@ -306,6 +310,7 @@ export function createLab(render, sim) {
       group.rotation.y = (item.rot * Math.PI) / 180;
       castShadows(group);
       addContactShadow(group, { opacity: 0.5, spread: 1.2 });
+      group.userData.layoutId = item.id;
       furniture.add(group);
       const box = footprint(item);
       obstacles.push(box);
@@ -523,16 +528,24 @@ export function createLab(render, sim) {
   }
 
   function applyCamera() {
-    camera.position.copy(position);
-    camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
+    // Pendant un geste, Steve fait un pas, se penche ou s'accroupit (labHands.mjs, posture) : ses
+    // yeux suivent, sans changer sa place dans la salle (il se redresse ensuite).
+    // Il tourne aussi la tête vers ce qu'il fait (la vis qu'il serre) : `yaw`.
+    const { offset, pitch, yaw } = hands.posture;
+    camera.position.copy(position).add(offset);
+    camera.rotation.set(Math.max(-1.45, Math.min(1.45, look.pitch + pitch)), look.yaw + yaw, 0, 'YXZ');
   }
 
+  const baseFov = camera.fov;
   function step(dt) {
     hands.setEnabled(active && !inputPaused && mode === 'walk' && !render.isPresenting() && !vr.on);
-    hands.update(dt, { moving: keys.size > 0 || move.x !== 0 || move.y !== 0 });
-    if (inputPaused) return;
+    const fov = active && mode === 'walk' && !render.isPresenting() ? WALK_FOV : baseFov;
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    const moving = keys.size > 0 || move.x !== 0 || move.y !== 0;
+    // Le panneau CCTV masque les mains et suspend navigation/visibilité, sans doubler leur mise à jour.
+    if (inputPaused) { hands.update(dt, { moving: false }); return; }
     if (active) updateRooms(dt);
-    if (!active || mode !== 'walk' || render.isPresenting()) return;
+    if (!active || mode !== 'walk' || render.isPresenting()) { hands.update(dt, { moving }); return; }
     const seconds = dt / 1000;
     let forward = move.y; let strafe = move.x;
     if (keys.has('KeyW') || keys.has('KeyZ') || keys.has('ArrowUp')) forward += 1;
@@ -549,6 +562,7 @@ export function createLab(render, sim) {
       position.copy(collide(next));
     }
     applyCamera();
+    hands.update(dt, { moving }); // après la caméra : les bras suivent le corps sans retard
     targetClock += dt;
     if (targetClock > 90) { targetClock = 0; updateTarget(); }
   }
@@ -561,6 +575,21 @@ export function createLab(render, sim) {
     const local = object && object.userData.ports && object.userData.ports[port];
     if (!local) return null;
     return room.worldToLocal(object.localToWorld(local.clone()));
+  }
+  /**
+   * Prise d'un équipement dans le repère du monde : `point` (là où la fiche s'enfonce) et `out`
+   * (direction de sortie : la façade, ou l'arrière pour un poste), ou null. Pour le geste de branchement.
+   */
+  function portFrame(deviceId, port) {
+    const object = render.deviceObject && render.deviceObject(deviceId);
+    const local = object && object.userData.ports && object.userData.ports[port];
+    if (!local) return null;
+    object.updateMatrixWorld(true);
+    const layout = object.userData.layout;
+    const spec = layout && layout.ports.find((p) => p.name === port);
+    const point = object.localToWorld(local.clone());
+    const out = new THREE.Vector3(0, 0, spec && spec.face === 'back' ? -1 : 1).transformDirection(object.matrixWorld);
+    return { point, out };
   }
   /** Prise la plus proche d'un point de l'équipement (à moins de 9 cm), ou null. */
   function portAt(deviceId, point) {
@@ -639,7 +668,7 @@ export function createLab(render, sim) {
    */
   function holdDevice(def, from = null) {
     if (!def) { hands.setHeld(null); return; }
-    const model = render.createDeviceModel({ ...def, id: 'en-main' });
+    const model = render.createDeviceModel({ ...def, id: 'en-main', looseScrews: true }); // ses vis se serrent au montage
     model.scale.setScalar(LAB_SCALE);
     model.traverse((child) => { child.raycast = () => {}; });
     let start = null;
@@ -651,22 +680,55 @@ export function createLab(render, sim) {
   }
 
   /**
-   * Pose ce que Steve porte : l'objet quitte les mains et glisse jusqu'à sa silhouette (aperçu).
-   * Retourne une promesse résolue à l'arrivée (~0,3 s).
+   * Pose ce que Steve porte : les mains l'amènent jusqu'à sa silhouette (aperçu) par un geste en
+   * plusieurs étapes (approche, alignement, descente, relâchement : gestures.mjs). `rack` : il
+   * s'installe dans une baie, donc arrive PAR L'AVANT et glisse le long des rails jusqu'aux
+   * montants, où Steve le visse (sinon il se pose par le dessus). Retourne une promesse résolue à l'arrivée.
    */
-  function dropHeld() {
+  /**
+   * Retire les plaques d'obturation des U `slot` … `slot + units - 1` de la baie `furnitureId`, le temps
+   * d'y glisser un équipement (la salle reconstruite après l'installation n'en met plus là).
+   */
+  function openRackSlot(furnitureId, slot, units = 1) {
+    const group = furniture.children.find((child) => child.userData.layoutId === furnitureId);
+    const plates = group && group.userData.blankPlates;
+    if (!plates) return;
+    const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    plates.userData.slots.forEach((u, i) => { if (u >= slot && u < slot + units) plates.setMatrixAt(i, none); });
+    plates.instanceMatrix.needsUpdate = true;
+  }
+
+  function dropHeld({ rack = false, furniture: furnitureId = null, slot = null, units = 1 } = {}) {
     const object = hands.heldObject;
     const model = ghost.visible && ghost.children[0];
     if (!object || !model) return Promise.resolve();
     model.updateMatrixWorld(true);
-    return hands.dropTo(model.matrixWorld.clone(), 320);
+    const place = model.matrixWorld.clone();
+    let approach = null;
+    if (rack) {
+      // Façade de l'équipement vers +z (deviceLayout.mjs) : on l'aligne devant l'emplacement, à une
+      // profondeur d'équipement, puis il glisse vers l'arrière jusqu'aux montants.
+      const front = new THREE.Vector3(0, 0, 1).applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion())).setY(0).normalize();
+      const depth = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).dot(new THREE.Vector3(Math.abs(front.x), 0, Math.abs(front.z)));
+      // Steve se place devant ce point d'approche (labHands.mjs, posture), puis pousse l'équipement.
+      approach = front.multiplyScalar(depth + 0.06).toArray();
+    }
+    ghost.visible = false; // la silhouette s'efface : on voit l'objet et les mains arriver à sa place
+    if (rack && furnitureId && slot) openRackSlot(furnitureId, slot, units); // on retire la plaque d'obturation
+    return hands.dropTo(place, { approach, screw: rack }); // en baie : butée, puis les quatre vis
   }
-  /** Câble en main (type `cableId`, ou null), branché par un bout à `fromPoint` (salle) ou non. */
-  function holdCable(cableId, fromPoint = null) {
+  /**
+   * Câble en main (type `cableId`, ou null), branché par un bout ou non. `from` : ce premier bout,
+   * { device, port, point } (sa fiche reste dans la prise) ou un point de la salle [x, y, z].
+   */
+  function holdCable(cableId, from = null) {
     if (!cableId) { hands.setCable(null); return; }
     const plug = cablePlug(cableColor(cableId), isFibre(cableId));
-    plug.scale.setScalar(0.55);
-    hands.setCable(cableColor(cableId), plug, fromPoint ? room.localToWorld(new THREE.Vector3(...fromPoint)) : null);
+    plug.scale.setScalar(LAB_SCALE); // comme les fiches des câbles installés
+    const frame = from && from.device ? portFrame(from.device, from.port) : null;
+    const point = Array.isArray(from) ? from : from && from.point;
+    const start = frame ? frame.point : point ? room.localToWorld(new THREE.Vector3(...point)) : null;
+    hands.setCable(cableColor(cableId), plug, start, frame ? frame.out : null);
   }
   /** Masque un équipement pendant qu'on le porte (il revient à la reconstruction suivante). */
   function hideDevice(id, hidden = true) {
@@ -674,12 +736,25 @@ export function createLab(render, sim) {
     if (object) object.visible = !hidden;
   }
 
-  /** Ce que le viseur (centre de l'écran) montre. */
+  /**
+   * Ce que le viseur (centre de l'écran) montre. Chaque cible porte `flat` : sa distance à Steve à
+   * l'horizontale (m), pour savoir si elle est à portée de main (labBuild.mjs).
+   */
   function aimAt(origin, direction) {
+    const target = aimRaw(origin, direction);
+    if (target && typeof target.distance === 'number') {
+      const hit = lastHits.find((h) => h.distance === target.distance);
+      if (hit) target.flat = Math.hypot(hit.point.x - origin.x, hit.point.z - origin.z);
+    }
+    return target;
+  }
+  let lastHits = [];
+  function aimRaw(origin, direction) {
     raycaster.set(origin, direction);
     raycaster.far = PACKET_REACH;
     const roots = inAnnex ? (vr.on ? annex.vrRoots : annex.pickables) : (vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits, ...(render.surveillance ? [render.surveillance.station.root] : [])]);
     const hits = raycaster.intersectObjects(roots, true);
+    lastHits = hits;
     raycaster.far = REACH;
     if (inAnnex) return annex.aim(hits, { reach: REACH, toRoom: (point) => room.worldToLocal(point.clone()) });
     // Le volume d'un meuble enveloppe ce qu'il porte : un équipement installé sur CE meuble, que le
@@ -720,6 +795,10 @@ export function createLab(render, sim) {
     if (!same(hit, target)) {
       target = hit;
       for (const fn of listeners.target) fn(target);
+    } else if (hit && target) {
+      // Même objet visé : sa distance change quand Steve s'approche (portée de la main).
+      target.distance = hit.distance;
+      target.flat = hit.flat;
     }
   }
 
@@ -1088,6 +1167,7 @@ export function createLab(render, sim) {
     hands,
     portAt,
     portPoint,
+    portFrame,
     floorAhead,
     preview,
     refreshTarget,

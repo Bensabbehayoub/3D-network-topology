@@ -661,14 +661,21 @@ export function rackCabinet({ units, firstU, height, size, unit = 0.1, occupied 
     box(MAT.darkPlastic(), [inner, 0.3, depth * 0.6], [0, 0.26, front - depth * 0.3], group);
     panel(upsTexture(), inner, 0.3, [0, 0.26, z], group);
   }
-  // Une plaque d'obturation 1U sur chaque emplacement libre (un petit jour entre deux plaques).
+  // Une plaque d'obturation 1U sur chaque emplacement libre (un petit jour entre deux plaques). Toutes
+  // en un seul maillage instancié (un appel de dessin), dont on peut retirer une plaque : on l'enlève
+  // pour glisser un équipement à sa place (`userData.blankPlates`, lab.mjs openRackSlot).
   const used = (u) => occupied.some(([a, b]) => u >= a && u <= b);
-  for (let u = 1; u <= units; u += 1) {
-    if (used(u)) continue;
-    const plate = new THREE.Mesh(unitPlane(), FACE.blank());
-    plate.scale.set(inner, unit - 0.004, 1);
-    plate.position.set(0, firstU + (u - 1) * unit + unit / 2, z);
-    group.add(plate);
+  const free = [];
+  for (let u = 1; u <= units; u += 1) if (!used(u)) free.push(u);
+  if (free.length) {
+    const plates = new THREE.InstancedMesh(unitPlane(), FACE.blank(), free.length);
+    const matrix = new THREE.Matrix4();
+    const turn = new THREE.Quaternion();
+    free.forEach((u, i) => plates.setMatrixAt(i, matrix.compose(new THREE.Vector3(0, firstU + (u - 1) * unit + unit / 2, z), turn, new THREE.Vector3(inner, unit - 0.004, 1))));
+    plates.computeBoundingSphere();
+    plates.userData.slots = free;
+    group.userData.blankPlates = plates;
+    group.add(plates);
   }
   // Tablette sous un boîtier de bureau (il n'a pas d'oreilles pour se visser aux rails).
   for (const [from, , tray] of occupied) {

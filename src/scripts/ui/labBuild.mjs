@@ -23,10 +23,11 @@ import { parseEndpoint } from '../sim/scenario.mjs';
 import { displayName } from '../sim/cli.mjs';
 import { systemOf } from '../sim/catalog.mjs';
 import {
-  FURNITURE, LAB_SCALE, canPlaceFurniture, canMount, slotAt, mountPose, mountKindsOf, unitsOf, ensureLayout,
+  FURNITURE, LAB_SCALE, canPlaceFurniture, canMount, depthOf, rackDepthOf, slotAt, mountPose, mountKindsOf, unitsOf, ensureLayout,
   addFurniture, moveFurniture, removeFurniture, mountDevice,
 } from '../render/labLayout.mjs';
 import { localize, registerStrings, t } from './i18n.mjs';
+import { vibrate } from '../xr/features.mjs';
 import { Topics } from '../sim/events.mjs';
 import { toast } from './toast.mjs';
 
@@ -40,6 +41,8 @@ registerStrings({
     'build.slotFree': '{where} — libre',
     'build.slotTaken': '{where} — occupé',
     'build.slotKind': "{where} : ce meuble ne convient pas",
+    'build.slotDepth': '{where} : trop profond — {d} cm, les rails de cette baie en acceptent {r} (25 cm restent libres à l\'arrière)',
+    'build.slotRange': '{where} : il dépasserait du haut de la baie',
     'build.rackSlot': 'Baie {n} · U{u}',
     'build.deskSlot': 'Poste de travail',
     'build.tableSlot': 'Table · place {n}',
@@ -66,6 +69,8 @@ registerStrings({
     'build.portBusy': 'Cette prise est déjà occupée.',
     'build.samePort': 'Branchez l\'autre bout sur un autre équipement.',
     'build.walkFirst': 'Passez en mode « Marcher » pour construire.',
+    'build.tooFar': 'Approchez-vous : c\'est à {d} m, Steve l\'atteint à {r} m (un pas et le bras).',
+    'build.tooFarHint': 'Approchez-vous pour le prendre (à {d} m).',
   },
   en: {
     'build.holding': 'In hand: {what}',
@@ -76,6 +81,8 @@ registerStrings({
     'build.slotFree': '{where} — free',
     'build.slotTaken': '{where} — taken',
     'build.slotKind': '{where}: this furniture does not fit',
+    'build.slotDepth': '{where}: too deep — {d} cm, the rails of this rack take {r} (25 cm stay free at the back)',
+    'build.slotRange': '{where}: it would stick out of the top of the rack',
     'build.rackSlot': 'Rack {n} · U{u}',
     'build.deskSlot': 'Workstation',
     'build.tableSlot': 'Bench · place {n}',
@@ -102,11 +109,15 @@ registerStrings({
     'build.portBusy': 'This port is already taken.',
     'build.samePort': 'Plug the other end into another device.',
     'build.walkFirst': 'Switch to "Walk" mode to build.',
+    'build.tooFar': 'Come closer: it is {d} m away, Steve reaches {r} m (one step and an arm).',
+    'build.tooFarHint': 'Come closer to take it ({d} m away).',
   },
 });
 
 const SPOT_KEYS = { wall: 'build.spotWall', reserved: 'build.spotReserved', furniture: 'build.spotFurniture' };
 const NEW_ID = '__nouveau';
+/** Portée de Steve (m, à l'horizontale) : un pas (60 cm au plus, labHands.mjs) et le bras. Au-delà, il doit s'approcher pour prendre, poser ou brancher. */
+export const HAND_REACH = 1.25;
 
 export function initLabBuild(app) {
   const { sim, render } = app;
@@ -120,11 +131,23 @@ export function initLabBuild(app) {
    *   { type: 'cable', cable, first: { device, port, point } | null } — un câble, un bout branché ou non.
    */
   let held = null;
+  // Butée en baie, vis serrée, fiche enclenchée : en VR, les manettes vibrent.
+  if (lab.hands) lab.hands.onFeel = (kind) => { if (presenting()) vibrate(app.xr && app.xr.session, kind); };
   let spot = null; // où le geste suivant poserait l'objet (calculé à chaque image)
   let busy = false; // un objet est en train de glisser vers sa place : on attend
   let vrTarget = null; // en VR : ce que vise la manette (le viseur est alors le rayon)
   const presenting = () => !!(render.isPresenting && render.isPresenting());
   const aimed = () => (presenting() ? vrTarget : lab.target);
+  // Portée de la main (à l'écran ; en VR, Steve se déplace lui-même jusqu'à l'objet).
+  const outOfReach = (target) => !presenting() && !!target && typeof target.flat === 'number' && target.flat > HAND_REACH;
+  const meters = (value) => value.toLocaleString(lang(), { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+  const tooFarText = (target) => t('build.tooFar', { d: meters(target.flat), r: meters(HAND_REACH) });
+  /** Hors de portée : message, et rien d'autre. Vrai si le geste est refusé. */
+  function refuseTooFar(target) {
+    if (!outOfReach(target)) return false;
+    toast(tooFarText(target), { kind: 'error' });
+    return true;
+  }
 
   const devices = () => (sim.scenario && sim.scenario.devices) || [];
   const deviceDef = (id) => devices().find((d) => d.id === id) || null;
@@ -145,6 +168,20 @@ export function initLabBuild(app) {
     if (kind === 'rack') return t('build.rackSlot', { n: rackNumber(furnitureId), u: slot });
     if (kind === 'desk') return t('build.deskSlot');
     return t('build.tableSlot', { n: slot + 1 });
+  }
+
+  /** Pourquoi l'équipement en main ne va pas à l'emplacement visé (ou qu'il est libre). */
+  function slotText(target) {
+    const where = whereText(target.furniture, target.slot);
+    if (target.ok) return t('build.slotFree', { where });
+    if (target.reason === 'kind') return t('build.slotKind', { where });
+    if (target.reason === 'range') return t('build.slotRange', { where });
+    if (target.reason === 'depth') {
+      const item = lab.layout.furniture.find((f) => f.id === target.furniture);
+      const cm = (m) => Math.round(m * 100);
+      return t('build.slotDepth', { where, d: cm(depthOf(held.def)), r: item ? cm(rackDepthOf(FURNITURE[item.kind])) : '?' });
+    }
+    return t('build.slotTaken', { where });
   }
 
   /** Applique une opération au brouillon de l'éditeur (le crée au premier geste). Vrai si réussi. */
@@ -193,7 +230,8 @@ export function initLabBuild(app) {
   }
   /** F sur ce que vise le viseur : reprendre un équipement ou un meuble, débrancher une prise. */
   function takeInstalled(target) {
-    if (!target) return;
+    if (!target || busy) return;
+    if (['device', 'catalog', 'cable'].includes(target.kind) && refuseTooFar(target)) return;
     if (target.kind === 'device') {
       if (target.port && linkAt(target.id, target.port)) { unplug(target.id, target.port); return; }
       const def = deviceDef(target.id);
@@ -213,17 +251,20 @@ export function initLabBuild(app) {
     } else if (target.kind === 'catalog') takeNewDevice(target.type, target.model, target.object);
     else if (target.kind === 'cable') takeCable(target.cable);
   }
+  /** Débrancher la prise visée : Steve pince la fiche, appuie sur le loquet et la retire (labHands.mjs). */
   function unplug(deviceId, port) {
     const link = linkAt(deviceId, port);
     if (!link) return;
     const mine = parseEndpoint(link.a).device === deviceId && parseEndpoint(link.a).iface === port ? 'a' : 'b';
     const other = parseEndpoint(mine === 'a' ? link.b : link.a);
     const point = lab.portPoint(other.device, other.iface);
+    const frame = lab.portFrame(deviceId, port); // avant la reconstruction de la salle
     if (!apply((draft) => B.removeLink(draft, link.id))) return;
     release();
     held = { type: 'cable', cable: link.cable || 'cat6', first: { device: other.device, port: other.iface, point: point ? point.toArray() : null } };
-    lab.holdCable(held.cable, held.first.point);
-    lab.hands.reach();
+    lab.holdCable(held.cable, held.first);
+    busy = true;
+    lab.hands.plug(frame, { unplug: true }).then(() => { busy = false; });
     toast(t('build.unplugged', { where: `${(deviceDef(deviceId) || {}).name} ${portLabel(deviceId, port)}` }));
   }
 
@@ -231,7 +272,7 @@ export function initLabBuild(app) {
   function place(target) {
     if (!held) return false;
     if (busy) return true;
-    lab.hands.reach();
+    if (held.type !== 'cable') lab.hands.reach(); // le câble a son propre geste (plugCable)
     if (held.type === 'furniture') {
       if (!spot || !spot.ok) { toast(t(SPOT_KEYS[spot && spot.reason] || 'build.spotFurniture'), { kind: 'error' }); return true; }
       const { kind, id } = held;
@@ -241,13 +282,16 @@ export function initLabBuild(app) {
       return true;
     }
     if (held.type === 'device') {
+      if (refuseTooFar(target)) return true;
       if (!spot) { toast(t(mountHintKey(held.def), { units: unitsOf(held.def) }), { kind: 'error' }); return true; }
-      if (!spot.ok) { toast(t(spot.reason === 'kind' ? 'build.slotKind' : 'build.slotTaken', { where: whereText(spot.furniture, spot.slot) }), { kind: 'error' }); return true; }
+      if (!spot.ok) { toast(slotText(spot), { kind: 'error' }); return true; }
       const { def, isNew } = held;
       const { furniture, slot } = spot;
       let name = def.name;
       busy = true;
-      lab.dropHeld().then(() => {
+      const kind = (lab.layout.furniture.find((f) => f.id === furniture) || {}).kind;
+      const intoRack = !!(kind && FURNITURE[kind] && FURNITURE[kind].kind === 'rack');
+      lab.dropHeld({ rack: intoRack, furniture, slot, units: unitsOf(def) }).then(() => {
         busy = false;
         installDevice(def, isNew, furniture, slot, name);
       });
@@ -276,27 +320,46 @@ export function initLabBuild(app) {
     else lab.holdDevice(def); // refusé : il revient dans les mains
   }
 
-  /** Brancher un bout du câble porté sur la prise visée. */
+  /**
+   * Brancher un bout du câble porté sur la prise visée. Steve le fait vraiment (labHands.mjs, plug) :
+   * il s'approche, présente la fiche dans l'axe, l'enfonce jusqu'au clic, vérifie qu'elle tient et la
+   * lâche ; le lien n'existe qu'ensuite. Ce qui serait refusé l'est AVANT le geste.
+   */
   function plugCable(target) {
     if (!target || target.kind !== 'device') { toast(t('build.cableAim'), { kind: 'error' }); return true; }
+    if (refuseTooFar(target)) return true;
     const def = deviceDef(target.id);
     if (!target.port) { toast(t('build.noPort', { device: def ? def.name : target.id }), { kind: 'error' }); return true; }
     if (linkAt(target.id, target.port)) { toast(t('build.portBusy'), { kind: 'error' }); return true; }
-    if (!held.first) {
-      const point = lab.portPoint(target.id, target.port);
-      held.first = { device: target.id, port: target.port, point: point ? point.toArray() : null };
-      lab.holdCable(held.cable, held.first.point);
-      return true;
-    }
-    if (held.first.device === target.id) { toast(t('build.samePort'), { kind: 'error' }); return true; }
     const { cable, first } = held;
-    const done = apply((draft) => B.addLink(draft, first.device, target.id, { portA: first.port, portB: target.port, cable }).draft);
-    if (done) {
-      const a = `${(deviceDef(first.device) || {}).name} ${portLabel(first.device, first.port)}`;
-      const b = `${def ? def.name : target.id} ${portLabel(target.id, target.port)}`;
-      toast(t('build.plugged', { cable: CABLES[cable].name, a, b }));
-      release({ restore: false });
+    const link = (draft) => B.addLink(draft, first.device, target.id, { portA: first.port, portB: target.port, cable }).draft;
+    if (first) {
+      if (first.device === target.id) { toast(t('build.samePort'), { kind: 'error' }); return true; }
+      try {
+        link(app.editor.active ? app.editor.draft : B.draftFrom(sim.scenario)); // essai à blanc
+      } catch (error) {
+        toast(errorText(error), { kind: 'error' });
+        return true;
+      }
     }
+    const mine = held;
+    busy = true;
+    lab.hands.plug(lab.portFrame(target.id, target.port)).then(() => {
+      busy = false;
+      if (held !== mine) return; // rangé ou remplacé pendant le geste
+      if (!first) {
+        const point = lab.portPoint(target.id, target.port);
+        held.first = { device: target.id, port: target.port, point: point ? point.toArray() : null };
+        lab.holdCable(held.cable, held.first); // sa fiche reste dans la prise ; l'autre bout en main
+        return;
+      }
+      if (apply(link)) {
+        const a = `${(deviceDef(first.device) || {}).name} ${portLabel(first.device, first.port)}`;
+        const b = `${def ? def.name : target.id} ${portLabel(target.id, target.port)}`;
+        toast(t('build.plugged', { cable: CABLES[cable].name, a, b }));
+        release({ restore: false });
+      } else lab.holdCable(held.cable, held.first); // refusé : la fiche revient en main
+    });
     return true;
   }
 
@@ -339,7 +402,7 @@ export function initLabBuild(app) {
 
   // ------------------------------------------------------------------ aperçu (à chaque image)
   function tick() {
-    if (busy) return; // la silhouette reste en place pendant que l'objet la rejoint
+    if (busy) return; // l'objet est en route vers sa place (la silhouette s'est effacée)
     if (!held || !lab.active || lab.mode !== 'walk') { lab.preview(null); spot = null; return; }
     const layout = lab.layout;
     if (held.type === 'furniture') {
@@ -395,10 +458,11 @@ export function initLabBuild(app) {
       const what = held.isNew ? MODELS[held.def.model].name : `${held.def.name} (${MODELS[held.def.model] ? MODELS[held.def.model].name : held.def.type})`;
       let status = t(mountHintKey(held.def), { units: unitsOf(held.def) });
       if (spot) {
-        const where = whereText(spot.furniture, spot.slot);
-        status = spot.ok ? t('build.slotFree', { where }) : spot.reason === 'kind' ? t('build.slotKind', { where }) : t('build.slotTaken', { where });
+        status = slotText(spot);
       }
-      return { title: t('build.holding', { what }), lines: [status], hint: t(held.isNew ? 'build.hintDeviceNew' : 'build.hintDevice'), ok: !!(spot && spot.ok) };
+      const far = spot && outOfReach(aimed());
+      if (far) status = tooFarText(aimed());
+      return { title: t('build.holding', { what }), lines: [status], hint: t(held.isNew ? 'build.hintDeviceNew' : 'build.hintDevice'), ok: !!(spot && spot.ok) && !far };
     }
     const cable = CABLES[held.cable];
     let status = held.first ? t('build.cableSecond', { from: `${(deviceDef(held.first.device) || {}).name} ${portLabel(held.first.device, held.first.port)}` }) : t('build.cableAim');
@@ -410,6 +474,7 @@ export function initLabBuild(app) {
       else {
         ok = !linkAt(target.id, target.port) && !(held.first && held.first.device === target.id);
         status = t(linkAt(target.id, target.port) ? 'build.portTaken' : 'build.portFree', { device: name, port: portLabel(target.id, target.port) });
+        if (outOfReach(target)) { status = tooFarText(target); ok = false; }
       }
     }
     return { title: t('build.holding', { what: cable.name }), lines: [status], hint: t('build.hintCable'), ok };
@@ -417,6 +482,7 @@ export function initLabBuild(app) {
   /** Ligne ajoutée à la fiche d'un objet visé, les mains vides (prendre, débrancher). */
   function extraHint(target) {
     if (held || !target) return '';
+    if (['device', 'catalog', 'cable'].includes(target.kind) && outOfReach(target)) return t('build.tooFarHint', { d: meters(target.flat) });
     if (target.kind === 'device') {
       if (target.port && linkAt(target.id, target.port)) return t('build.unplugHint', { port: portLabel(target.id, target.port) });
       return t('build.takeHint');
@@ -433,6 +499,7 @@ export function initLabBuild(app) {
     if (lab.inputPaused) return true;
     if (held) return place(target);
     if (!target) return false;
+    if ((target.kind === 'catalog' || target.kind === 'cable') && refuseTooFar(target)) return true;
     if (target.kind === 'catalog') { takeNewDevice(target.type, target.model, target.object); return true; }
     if (target.kind === 'cable') { takeCable(target.cable); return true; }
     return false;

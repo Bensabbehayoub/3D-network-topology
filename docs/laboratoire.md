@@ -39,10 +39,59 @@ habituelle à la souris : les murs disparaissent d'eux-mêmes quand on les regar
 Steve monte son réseau comme dans une vraie salle. Il a des **mains** humaines (vue à la première personne : doigts
 articulés, ongles, poignets, manches de blouse) : elles poussent un meuble, paumes ouvertes ; elles saisissent un switch, un
 routeur ou un serveur **par ses côtés**, doigts repliés dessous, sans jamais entrer dedans ; un **PC** se porte
-en entier (écran, tour, clavier), tenu par ses côtés. Ce que Steve prend **glisse** de l'étagère (ou de
-son meuble) jusqu'à ses mains, et à la pose il glisse de ses mains jusqu'à sa place. Pour câbler, le rouleau (ses spires
+en entier (écran, tour, clavier) : chaque main prend une vraie pièce (l'écran d'un côté, la tour de l'autre). Les
+mains sont au bout de **bras** (avant-bras et bras dans la manche, coude calculé à chaque image) : une main tendue
+entraîne tout le bras. Les bras tiennent au **corps**, pas à l'écran : en baissant les yeux, Steve voit ses mains et ce
+qu'il porte ; en les levant, ils sortent du champ. Un objet porté reste **horizontal** et garde sa **vraie taille**
+(au-delà de 62 cm de large, un poste de travail entier, il est un peu réduit). À la première personne, le champ de
+vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
+
+- **Le corps bouge avec les mains** : pour prendre ou poser, Steve fait **un pas** vers l'objet (60 cm au plus, ou un
+  petit pas en arrière s'il est trop près), se **penche** ou s'**accroupit** devant une étagère basse, puis se
+  **redresse**. La caméra suit ses yeux : les mains arrivent vraiment sur l'objet au lieu de se refermer dans le vide.
+- **Prendre** : les deux mains partent vers l'objet là où il est (étagère, meuble), s'ouvrent, se posent sur ses
+  flancs (paume contre le flanc, doigts vers l'avant et repliés sous l'arête), se referment, puis le soulèvent ; Steve
+  se redresse en le rapportant devant lui.
+- **Poser** : Steve s'approche de la place, les mains l'accompagnent, déjà orienté, marquent un temps d'arrêt, puis
+  le descendent lentement sur une table ou un bureau ; dans une **baie**, il arrive **par l'avant**, aligné devant
+  l'emplacement U, et Steve **avance avec lui** pendant qu'il le pousse le long des rails jusqu'aux montants. Les
+  mains s'ouvrent, s'écartent, retombent, puis reviennent détendues. La silhouette verte s'efface dès que le geste
+  commence.
+- **Monter en baie** : la plaque d'obturation du U visé est retirée, l'équipement glisse sur les rails jusqu'à ce
+  que ses oreilles touchent les montants (**butée**), puis Steve le **visse** : la main gauche le retient, la droite
+  sort un tournevis cruciforme de sa poche et serre les quatre vis des oreilles — côté droit (en bas, puis en haut),
+  puis côté gauche. Chaque vis arrive sur la pointe aimantée, s'engage dans son trou et rentre d'un quart de tour à
+  chaque tour de poignet (le poignet revient entre deux tours sans faire tourner la vis). Deux vis posées,
+  l'équipement tient : la main gauche le lâche. Steve **tourne la tête** vers la vis qu'il serre, puis range le
+  tournevis et se redresse. L'équipement porté n'a pas ses vis : elles arrivent au montage.
+- **Refus** : un emplacement occupé, un équipement qui dépasserait du haut de la baie ou **plus profond que ses
+  rails** (25 cm restent libres à l'arrière pour les câbles et l'air, comme dans la salle des équipements) est
+  refusé, et la fiche dit pourquoi (« trop profond — 62 cm, les rails de cette baie en acceptent 55 »).
+- **En VR**, les manettes **vibrent** à la butée en baie (choc franc), à chaque vis serrée (petit à-coup) et au clic
+  d'une fiche RJ45 (bref et net) : `src/scripts/xr/features.mjs` (`FEELS`, `vibrate`).
+- **Brancher un câble** : Steve s'approche de la prise (plus près que pour un équipement : un seul bras, un geste
+  précis), le rouleau descend sur le côté pour ne pas cacher la façade, et la main droite, pouce vers le haut, présente
+  la fiche **dans l'axe** de la prise, marque un temps d'arrêt la pointe à l'embouchure, l'enfonce lentement jusqu'au
+  **clic** du loquet (elle va un rien trop loin puis se cale), tire légèrement dessus pour vérifier qu'elle tient, puis
+  la lâche et se retire. Le premier bout reste branché, sa fiche dans la prise, et le câble en part ; le lien n'existe
+  qu'une fois le second bout enfoncé. Ce qui serait refusé (prise occupée, même équipement, deux postes reliés
+  directement) l'est **avant** le geste.
+- **Débrancher** (F) : la main va pincer la fiche dans sa prise, appuie sur le loquet, la retire dans l'axe (elle
+  résiste un instant puis vient) et la rapporte entre ses doigts.
+- **Portée** : à l'écran, prendre, poser, installer, brancher ou débrancher n'est possible qu'à **1,25 m** au plus
+  (à l'horizontale : un pas et le bras) ; plus loin, la fiche indique « Approchez-vous » et la distance.
+- Les durées s'allongent avec la distance et le poids (un serveur se porte plus lentement qu'un petit routeur), et
+  en marchant l'objet porté suit les mains avec un léger retard.
+
+Code : `src/scripts/render/gestures.mjs` (gestes en images clés : prendre, poser, brancher, débrancher, visser ;
+calcul du bras, moments où le corps se penche et avance), `src/scripts/render/labHands.mjs` (corps, posture, mains et bras), `src/scripts/render/lab.mjs` (la posture
+appliquée à la caméra, `portFrame` : point et direction de sortie d'une prise, `openRackSlot` : plaques
+d'obturation retirées), `src/scripts/render/labLayout.mjs` (`canMount` : U libres, profondeur),
+`src/scripts/render/deviceModels.mjs` (vis cruciformes des oreilles), `src/scripts/ui/labBuild.mjs` (portée,
+branchement après le geste). Pour câbler, le rouleau (ses spires
 tournées vers Steve) est dans la main gauche, la fiche pincée entre le pouce et l'index de la droite, et le câble va,
-continu, du rouleau à la fiche ; une fois le premier bout branché, il part de la prise et revient au rouleau.
+continu, du rouleau à la fiche ; une fois le premier bout branché, il part de la fiche restée dans la prise et revient
+au rouleau.
 
 L'étagère **« Équipements »**, contre le mur de droite : un exemplaire de chaque modèle, et la planche des câbles. Les
 meubles neufs se prennent dans la **salle du mobilier** de l'aile des équipements (passage au fond du labo, première salle à
@@ -52,8 +101,8 @@ droite du couloir ; voir [salle-equipements.md](salle-equipements.md)). L'enseig
 | --- | --- | --- |
 | **Poser un meuble** | **Salle du mobilier** (aile des équipements) : un clic prend une **baie 19 pouces 12U**, une **baie basse 6U**, un **poste de travail** (bureau et fauteuil) ou une **table de laboratoire** ; Steve revient au labo avec (**E** : en un geste) | sa silhouette suit le regard au sol, **verte** si la place est libre, **rouge** sinon (trop près d'un mur, devant la porte ou les étagères, sur un autre meuble) ; sa façade reste tournée vers Steve, **R** ajoute un quart de tour ; un clic le pose |
 | **Installer un équipement** | Étagère **« Équipements »** : un clic met le modèle dans les mains ; Steve marche jusqu'au meuble qui convient et le vise | baie pour un équipement de baie (switch 24 ports, routeur, pare-feu de baie, serveur 2U) : l'**emplacement U** visé s'allume (vert : libre, rouge : occupé) ; **poste de travail** pour un PC ; boîtier de bureau (petit switch, petit pare-feu) : dans une **baie**, posé sur une tablette, ou sur une moitié de **table**. Un clic l'installe ; la fiche dit « SW1 installé : Baie 1 · U5 » |
-| **Brancher un câble** | Planche des câbles : un clic prend un câble (Cat 5 à fibre OM3) | on vise une **prise précise** — la fiche dit « SW1 · GigabitEthernet0/3 — libre » — et un clic branche le premier bout : le câble pend de la prise jusqu'à la main ; on marche jusqu'à l'autre équipement et un clic branche le second : le lien relie exactement ces deux ports |
-| **Débrancher** | **F** sur une prise câblée | le câble reste en main, l'autre bout toujours branché : on le rebranche ailleurs, ou **F** le range |
+| **Brancher un câble** | Planche des câbles : un clic prend un câble (Cat 5 à fibre OM3) | on vise une **prise précise** — la fiche dit « SW1 · GigabitEthernet0/3 — libre » — et un clic : Steve enfonce le premier bout jusqu'au clic ; le câble pend de la prise jusqu'à la main ; on marche jusqu'à l'autre équipement et un clic branche le second : le lien relie exactement ces deux ports |
+| **Débrancher** | **F** sur une prise câblée | Steve appuie sur le loquet et retire la fiche ; le câble reste en main, l'autre bout toujours branché : on le rebranche ailleurs, ou **F** le range |
 | **Déplacer** | **F** sur un équipement ou un meuble installé | il revient dans les mains (un équipement garde ses câbles branchés : ils le suivent) ; on le pose ailleurs, ou **F** le laisse à sa place ; **Suppr** le retire du réseau (ou de la salle, pour un meuble vide) |
 
 Chaque geste est une modification du brouillon de l'**éditeur** : **Annuler** / **Rétablir**, l'enregistrement et
