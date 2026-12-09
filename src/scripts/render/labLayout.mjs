@@ -118,13 +118,13 @@ export function toLocalPoint(item, point) {
   return [dx * cos - dz * sin, point[1], dx * sin + dz * cos];
 }
 
-/** Zones interdites aux meubles : bande des étagères (mur +x), porte (mur +z), table à dessin (coin -x, +z). */
+/** Zones interdites aux meubles : bande des étagères (mur +x), porte (mur +z), table à dessin (coin +x, +z). */
 export function reservedZones(room) {
   const cx = (room.minX + room.maxX) / 2;
   return [
     { minX: room.maxX - SHELF_ZONE, maxX: room.maxX, minZ: room.minZ, maxZ: room.maxZ },
     { minX: cx - 0.9, maxX: cx + 0.9, minZ: room.maxZ - DOOR_ZONE, maxZ: room.maxZ },
-    { minX: room.minX, maxX: room.minX + PLAN_CORNER, minZ: room.maxZ - PLAN_CORNER, maxZ: room.maxZ },
+    { minX: room.maxX - PLAN_CORNER, maxX: room.maxX, minZ: room.maxZ - PLAN_CORNER, maxZ: room.maxZ },
   ];
 }
 

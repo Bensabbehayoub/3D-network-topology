@@ -67,6 +67,9 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
 - **Refus** : un emplacement occupé, un équipement qui dépasserait du haut de la baie ou **plus profond que ses
   rails** (25 cm restent libres à l'arrière pour les câbles et l'air, comme dans la salle des équipements) est
   refusé, et la fiche dit pourquoi (« trop profond — 62 cm, les rails de cette baie en acceptent 55 »).
+- **En VR**, Steve a les mêmes mains, pilotées par le casque : mains suivies (chaque phalange, pincer pour
+  choisir, fermer la main pour reprendre) ou posées sur les manettes (l'index suit la gâchette) ; un équipement
+  se tient entre les deux mains, le câble entre le rouleau et la fiche (voir [vr-webgpu.md](vr-webgpu.md)).
 - **En VR**, les manettes **vibrent** à la butée en baie (choc franc), à chaque vis serrée (petit à-coup) et au clic
   d'une fiche RJ45 (bref et net) : `src/scripts/xr/features.mjs` (`FEELS`, `vibrate`).
 - **Brancher un câble** : Steve s'approche de la prise (plus près que pour un équipement : un seul bras, un geste
@@ -78,6 +81,16 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
   directement) l'est **avant** le geste.
 - **Débrancher** (F) : la main va pincer la fiche dans sa prise, appuie sur le loquet, la retire dans l'axe (elle
   résiste un instant puis vient) et la rapporte entre ses doigts.
+- **Le câble est souple** : une corde simulée (points reliés, gravité, sol). Le cordon entre le rouleau et la fiche
+  pend et se balance quand Steve marche. Une fois le premier bout branché, le câble sort de la fiche dans son axe,
+  pend jusqu'au sol, y court, et remonte au rouleau ; quand Steve s'éloigne, il se **tend** et le rouleau en
+  **donne** ; quand il revient, le mou traîne au sol, puis Steve **réenroule** ce qui dépasse d'un mou raisonnable
+  (15 % de la distance et 50 cm).
+- **Les voyants négocient** : un câble tout juste branché ne s'allume pas d'un coup. Ses deux ports restent
+  **éteints** environ 1 s (auto-négociation : les deux cartes s'accordent sur la vitesse et le duplex), passent à
+  l'**orange fixe** 1,5 s (le port écoute avant de transmettre), puis prennent la couleur du lien (vert à 1 Gb/s,
+  orange à 100 Mb/s). Un câble présent au chargement du scénario est déjà négocié. C'est visuel seulement : la
+  simulation considère le lien actif dès le branchement.
 - **Portée** : à l'écran, prendre, poser, installer, brancher ou débrancher n'est possible qu'à **1,25 m** au plus
   (à l'horizontale : un pas et le bras) ; plus loin, la fiche indique « Approchez-vous » et la distance.
 - Les durées s'allongent avec la distance et le poids (un serveur se porte plus lentement qu'un petit routeur), et
@@ -91,7 +104,8 @@ d'obturation retirées), `src/scripts/render/labLayout.mjs` (`canMount` : U libr
 branchement après le geste). Pour câbler, le rouleau (ses spires
 tournées vers Steve) est dans la main gauche, la fiche pincée entre le pouce et l'index de la droite, et le câble va,
 continu, du rouleau à la fiche ; une fois le premier bout branché, il part de la fiche restée dans la prise et revient
-au rouleau.
+au rouleau. Câble souple : `src/scripts/render/rope.mjs` ; négociation des voyants : `NEGOTIATION` et
+`portLedState` dans `src/scripts/render/deviceLayout.mjs`, `src/scripts/render/portLeds.mjs`.
 
 L'étagère **« Équipements »**, contre le mur de droite : un exemplaire de chaque modèle, et la planche des câbles. Les
 meubles neufs se prennent dans la **salle du mobilier** de l'aile des équipements (passage au fond du labo, première salle à
@@ -208,7 +222,7 @@ Tests : `src/scripts/tests/lab.test.mjs`, `src/scripts/tests/labLayout.test.mjs`
 ## Plan 2D
 
 On peut dessiner son réseau vu de dessus, puis l'installer dans la salle. La fenêtre s'ouvre par le bouton **« Plan 2D »** de la barre, ou par
-**la table à dessin** dans le coin à gauche de l'entrée (ci-dessous).
+**la table à dessin** dans le coin d'entrée du côté de l'étagère (à gauche quand on regarde la porte).
 
 - La **palette** montre chaque modèle avec son image (vue du modèle 3D, `src/assets/devices/`) : un clic l'ajoute ; on le glisse sur la grille (une case = 1,75 m, pour que les meubles ne se chevauchent pas).
 - **Relier**, puis deux clics, branche un câble du type choisi. **Supprimer** retire l'équipement ou le câble choisi ; **Annuler** revient en arrière.

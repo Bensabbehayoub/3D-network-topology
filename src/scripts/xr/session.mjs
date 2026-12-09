@@ -10,6 +10,7 @@ import { onLangChange, registerStrings, t } from '../ui/i18n.mjs';
 import { toast } from '../ui/toast.mjs';
 import { createVRPanel } from './vrPanel.mjs';
 import { initControllers } from './controllers.mjs';
+import { initVRHands } from './vrHands.mjs';
 import { isVRSupported } from './support.mjs';
 import { openVR } from './gpuBridge.mjs';
 import { combinePanels, createVRInfoPanel } from './vrInfoPanel.mjs';
@@ -49,6 +50,7 @@ export function initVRSession(app, slot) {
   let panel = null;
   let saved = null; // position de la caméra avant l'entrée en VR
   let controllers = null;
+  let vrHands = null;
 
   function refresh() {
     const usable = !!xr && app.xr.supported;
@@ -81,6 +83,8 @@ export function initVRSession(app, slot) {
     vrConsole = createVRConsole(app);
     render.scene.add(vrConsole.object);
     controllers = initControllers(app, combinePanels([panel, infoPanel, vrConsole]), opened.rig);
+    // Les mains de Steve suivent les mains de l'utilisateur, ou se posent sur les manettes.
+    vrHands = initVRHands(app, opened.rig, { grab: (handedness) => controllers && controllers.squeeze(handedness) });
     app.xr.panels = { controls: panel, info: infoPanel, console: vrConsole }; // utile aux tests de bout en bout
     refresh();
   }
@@ -90,6 +94,8 @@ export function initVRSession(app, slot) {
     app.xr.session = null;
     if (stopWatching) stopWatching();
     stopWatching = null;
+    if (vrHands) vrHands.dispose();
+    vrHands = null;
     if (controllers) controllers.dispose();
     controllers = null;
     if (panel) {

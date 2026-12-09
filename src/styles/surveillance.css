@@ -1,0 +1,34 @@
+/* Les images restent sur le canevas WebGPU ; les fenêtres HTML sont transparentes. */
+.cctv-panel { position: absolute; inset: 0; z-index: 30; color: #dbe4e5; display: flex; flex-direction: column; overflow: hidden; font: 13px system-ui, sans-serif; color-scheme: dark; }
+.cctv-panel[hidden], .cctv-hint[hidden], .cctv-message[hidden] { display: none; }
+.cctv-panel.cctv-render-error { background: #101619; }
+.cctv-header { display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-bottom: 1px solid #334044; background: #151d20; }
+.cctv-header h2 { font-size: 17px; margin: 0 0 3px; font-weight: 650; letter-spacing: .04em; }
+.cctv-header small, .cctv-footer { color: #93a6aa; }
+.cctv-summary { margin-left: auto; display: flex; flex-direction: column; align-items: end; gap: 3px; font: 11px ui-monospace, monospace; }
+.cctv-clock { color: #d3dedf; font-size: 15px; }
+.cctv-toolbar { padding: 9px 14px; display: flex; align-items: center; gap: 7px; background: #101619; }
+.cctv-picker { min-width: 0; flex: 1; max-width: 400px; }
+.cctv-picker, .cctv-button { font: inherit; color: #dde6e7; background: #222d31; border: 1px solid #3e4c51; border-radius: 4px; padding: 7px 10px; cursor: pointer; }
+.cctv-button:hover { background: #324247; }
+.cctv-button:focus-visible, .cctv-picker:focus-visible, .cctv-hint:focus-visible { outline: 2px solid #65cda0; outline-offset: 2px; }
+.cctv-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 9px; padding: 0 14px 10px; }
+.cctv-grid.cctv-single { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.cctv-tile { border: 1px solid #364348; display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: 4px; }
+.cctv-tile-head, .cctv-tile-foot { display: flex; align-items: center; gap: 9px; padding: 6px 9px; background: #172024; font-size: 11px; }
+.cctv-tile-head strong { font-family: ui-monospace, monospace; color: #a4b7bc; white-space: nowrap; }
+.cctv-tile-head > span:not(.cctv-status) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cctv-status { margin-left: auto; color: #9eb0b5; white-space: nowrap; font-size: 10px; }
+.cctv-status::before { content: '● '; }
+.cctv-status[data-status=online] { color: #6cd6a7; }
+.cctv-status[data-status=offline], .cctv-status[data-status=error] { color: #eb9393; }
+.cctv-picture { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.cctv-viewport { position: relative; aspect-ratio: 16 / 9; width: 100%; max-height: 100%; max-width: calc((100vh - 240px) * 1.7778); }
+@supports (width: 1cqh) { .cctv-picture { container-type: size; } .cctv-viewport { width: min(100cqw, 177.7778cqh); max-width: none; flex-shrink: 0; } }
+.cctv-message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: #9aafb5; background: #101619; font: 12px ui-monospace, monospace; padding: 16px; }
+.cctv-tile-foot { justify-content: space-between; color: #91a7ad; font: 10px ui-monospace, monospace; }
+.cctv-tile-foot button { font-size: 10px; padding: 3px 8px; }
+.cctv-footer { display: flex; justify-content: space-between; gap: 8px; padding: 5px 14px 10px; background: #101619; font-size: 10px; }
+.cctv-hint { position: absolute; z-index: 9; left: 50%; top: calc(50% + 18px); transform: translateX(-50%); padding: 10px 16px; background: #15221e; border: 1px solid #4c896d; border-radius: 4px; color: #b5e6cf; font: 13px system-ui, sans-serif; cursor: pointer; }
+.cctv-open > .lab-hud, .cctv-open > .backend-badge, .cctv-open > .pkt-legend { visibility: hidden; }
+@media (max-width: 640px) { .cctv-header { padding: 8px; gap: 7px; } .cctv-header small, .cctv-count, .cctv-footer > span:first-child { display: none; } .cctv-header h2 { font-size: 14px; } .cctv-toolbar { padding: 6px; gap: 4px; } .cctv-button, .cctv-picker { padding: 6px; font-size: 11px; } .cctv-grid { padding: 0 6px 6px; gap: 5px; } .cctv-tile-head { flex-wrap: wrap; gap: 3px; padding: 4px; } .cctv-status { width: 100%; } }

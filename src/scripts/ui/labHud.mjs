@@ -192,7 +192,7 @@ export function initLabHud(app) {
       card.hidden = false;
       return;
     }
-    if (!target) { card.hidden = true; return; }
+    if (!target || target.kind === 'surveillance') { card.hidden = true; return; }
     // La table à dessin se lit elle-même : une fiche par-dessus la cacherait.
     if (target.kind === 'planBoard') { card.hidden = true; return; }
     let title = ''; let lines = []; let hint = '';
@@ -285,6 +285,8 @@ export function initLabHud(app) {
 
   /** `what` : 'select' | 'console' — sur la cible du viseur (ou celle passée). */
   function act(what, target = lab.target) {
+    if (lab.inputPaused) return;
+    if (target?.kind === 'surveillance' && !build?.held) { app.surveillance?.open(target); return; }
     if (!target && !(build && build.held)) target = lastTouched; // mains pleines : pas d'ancienne cible
     if (build && what !== 'console' && build.click(target)) { paintCard(lab.target); return; }
     if (!target) return;
