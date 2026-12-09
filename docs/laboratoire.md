@@ -67,6 +67,9 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
 - **Refus** : un emplacement occupé, un équipement qui dépasserait du haut de la baie ou **plus profond que ses
   rails** (25 cm restent libres à l'arrière pour les câbles et l'air, comme dans la salle des équipements) est
   refusé, et la fiche dit pourquoi (« trop profond — 62 cm, les rails de cette baie en acceptent 55 »).
+- **En VR**, Steve a les mêmes mains, pilotées par le casque : mains suivies (chaque phalange, pincer pour
+  choisir, fermer la main pour reprendre) ou posées sur les manettes (l'index suit la gâchette) ; un équipement
+  se tient entre les deux mains, le câble entre le rouleau et la fiche (voir [vr-webgpu.md](vr-webgpu.md)).
 - **En VR**, les manettes **vibrent** à la butée en baie (choc franc), à chaque vis serrée (petit à-coup) et au clic
   d'une fiche RJ45 (bref et net) : `src/scripts/xr/features.mjs` (`FEELS`, `vibrate`).
 - **Brancher un câble** : Steve s'approche de la prise (plus près que pour un équipement : un seul bras, un geste

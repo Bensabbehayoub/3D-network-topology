@@ -35,7 +35,12 @@
 //     et rentre) ; deux vis posées, la gauche le lâche ; le tournevis retourne en poche.
 // Les moments qui se sentent (butée, vis serrée, clic d'une fiche) sont signalés par `onFeel` :
 // en VR, les manettes vibrent (src/scripts/xr/features.mjs, vibrate).
-// En VR (les manettes servent de mains) et en survol, elles sont masquées.
+// En survol, elles sont masquées. En VR, ce sont les mêmes mains, pilotées par le casque (track) :
+// le poignet suit la main suivie ou la manette, les doigts prennent les angles mesurés (mains suivies)
+// ou ceux des boutons (manettes : src/scripts/xr/handPose.mjs) ; les bras partent d'épaules estimées
+// sous le casque. Ce que Steve tient suit : un équipement entre les deux mains, le rouleau dans la
+// gauche, la fiche dans la droite ; les gestes animés (pas, posture, vissage) laissent la place aux
+// vraies mains.
 
 import * as THREE from 'three';
 import { createRope, stepRope } from './rope.mjs';
@@ -691,18 +696,78 @@ export function createHands(camera, scene) {
       data.hand.position.lerp(goal, k);
       data.hand.quaternion.slerp(t.q, k);
       bend(data, t.curl, t.thumb, Math.min(1, dt / 70));
-      // Le bras suit la main : coude calculé, avant-bras du poignet au coude, bras du coude à l'épaule.
-      const wrist = WRIST.clone().applyQuaternion(data.hand.quaternion).add(data.hand.position);
-      // Coude vers le bas et l'extérieur : l'avant-bras arrive du coin bas de l'écran, comme vu de ses propres yeux.
-      const arm = solveArm(data.shoulder.toArray(), wrist.toArray(), UPPER, FORE, [data.side * 1.0, -0.8, 0.2]);
-      const reached = new THREE.Vector3(...arm.wrist);
-      if (arm.short > 0) data.hand.position.add(reached.clone().sub(wrist)); // la main reste au bout du bras
-      const elbow = new THREE.Vector3(...arm.elbow);
-      data.arm.fore.position.copy(reached);
-      data.arm.fore.quaternion.setFromUnitVectors(Z_AXIS, elbow.clone().sub(reached).normalize());
-      data.arm.upper.position.copy(elbow);
-      data.arm.upper.quaternion.setFromUnitVectors(Z_AXIS, data.shoulder.clone().sub(elbow).normalize());
+      placeArm(data, false);
     }
+  }
+
+  /**
+   * Le bras suit la main : coude calculé, avant-bras du poignet au coude, bras du coude à l'épaule.
+   * `follow` : la main ne bouge pas (VR : c'est la vraie main), l'épaule avance s'il le faut ; sinon
+   * la main reste au bout du bras.
+   */
+  function placeArm(data, follow) {
+    const wrist = WRIST.clone().applyQuaternion(data.hand.quaternion).add(data.hand.position);
+    const shoulder = data.shoulder.clone();
+    if (follow) {
+      const gap = wrist.distanceTo(shoulder) - (UPPER + FORE) * 0.98;
+      if (gap > 0) shoulder.add(wrist.clone().sub(shoulder).setLength(gap));
+    }
+    // Coude vers le bas et l'extérieur : l'avant-bras arrive du coin bas de l'écran, comme vu de ses propres yeux.
+    const arm = solveArm(shoulder.toArray(), wrist.toArray(), UPPER, FORE, [data.side * 1.0, -0.8, 0.2]);
+    const reached = new THREE.Vector3(...arm.wrist);
+    if (!follow && arm.short > 0) data.hand.position.add(reached.clone().sub(wrist)); // la main reste au bout du bras
+    const elbow = new THREE.Vector3(...arm.elbow);
+    data.arm.fore.position.copy(reached);
+    data.arm.fore.quaternion.setFromUnitVectors(Z_AXIS, elbow.clone().sub(reached).normalize());
+    data.arm.upper.position.copy(elbow);
+    data.arm.upper.quaternion.setFromUnitVectors(Z_AXIS, shoulder.sub(elbow).normalize());
+  }
+
+  // ------------------------------------------------------------------ VR : les vraies mains
+  let vrMode = false;
+  const tracked = { [-1]: null, [1]: null }; // { matrix (Matrix4, monde : le poignet), fingers, thumb }
+  let room = null; // la salle (lab.mjs) : en VR elle se déplace avec Steve, la fiche branchée la suit
+  const scratch = new THREE.Vector3();
+  /** Mains suivies ou posées sur les manettes : poignet, phalanges, bras. */
+  function applyTracked() {
+    lean.set(0, 0, 0);
+    rig.position.set(0, 0, 0);
+    for (const data of [left, right]) {
+      const t = tracked[data.side];
+      data.hand.visible = data.arm.fore.visible = data.arm.upper.visible = !!t;
+      if (!t) continue;
+      new THREE.Matrix4().multiplyMatrices(bodyInverse, t.matrix).decompose(data.hand.position, data.hand.quaternion, scratch);
+      data.fingers.forEach((joints, f) => joints.forEach((joint, i) => { joint.rotation.x = -t.fingers[f][i]; }));
+      data.thumb.forEach((joint, i) => { if (i > 0) joint.rotation.x = -t.thumb[i - 1]; });
+      placeArm(data, true);
+    }
+  }
+  /** Le creux de la main `side` (monde) : là où se tient un objet. */
+  const palmOf = (side) => new THREE.Vector3(0, -0.035, -0.06).applyMatrix4(tracked[side].matrix);
+  /**
+   * En VR, un équipement se tient entre les deux mains (ou devant celle qui est là), horizontal. Il
+   * prend la largeur de l'écart entre les paumes (on ne tient pas 95 cm entre des mains à 30 cm) ; posé,
+   * il retrouve sa taille.
+   */
+  function placeHeldVR() {
+    const l = tracked[-1]; const r = tracked[1];
+    if (!held || (!l && !r)) return;
+    const width = Math.max(held.size.x, 0.01);
+    let center; let yaw;
+    if (l && r) {
+      const a = palmOf(-1); const b = palmOf(1);
+      center = a.clone().lerp(b, 0.5);
+      yaw = Math.atan2(-(b.z - a.z), b.x - a.x); // son axe x va de la main gauche à la droite
+      heldSlot.scale.setScalar(clamp((a.distanceTo(b) - 0.03) / width, 0.2, 1));
+    } else {
+      heldSlot.scale.setScalar(Math.min(1, 0.35 / width));
+      const side = l ? -1 : 1;
+      center = palmOf(side).add(new THREE.Vector3(0, 0, -0.18).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, headEuler.y, 0))));
+      yaw = headEuler.y;
+    }
+    heldSlot.position.copy(center.applyMatrix4(bodyInverse));
+    const bodyTurn = body.getWorldQuaternion(new THREE.Quaternion()).invert();
+    heldSlot.quaternion.copy(bodyTurn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)));
   }
 
   /** Applique un instant d'un geste à un objet (position, orientation, échelle de `from` à `to`). */
@@ -906,8 +971,9 @@ export function createHands(camera, scene) {
         if (lingering[i].ms <= 0) { lingering[i].object.removeFromParent(); lingering.splice(i, 1); }
       }
       animateDrops(dt);
-      body.visible = enabled;
-      if (!enabled) {
+      const vr = vrMode && !!(tracked[-1] || tracked[1]);
+      body.visible = enabled || vr;
+      if (!enabled && !vr) {
         stance = null;
         bendNow = 0;
         insertNow = 0;
@@ -934,9 +1000,21 @@ export function createHands(camera, scene) {
         return;
       }
       animateHeld(dt);
-      animatePlug(dt);
-      updatePosture(dt, ...gestureBend());
-      applyPose(dt, moving);
+      if (vr) {
+        // Les vraies mains : pas de geste animé ni de posture (c'est l'utilisateur qui bouge).
+        stance = null; bendNow = 0; insertNow = 0; gaze = null; returning = null;
+        posture.offset.set(0, 0, 0); posture.pitch = 0; posture.yaw = 0;
+        if (plugging) { pinchPlug(); endPlug(); }
+        driver.visible = false;
+        applyTracked();
+        placeHeldVR();
+      } else {
+        for (const data of [left, right]) data.hand.visible = data.arm.fore.visible = data.arm.upper.visible = true;
+        heldSlot.scale.set(1, 1, 1);
+        animatePlug(dt);
+        updatePosture(dt, ...gestureBend());
+        applyPose(dt, moving);
+      }
       if (cableColor) {
         // Le rouleau reste tourné vers Steve (on voit ses spires, pas leur tranche).
         rig.updateMatrixWorld(true);
@@ -950,6 +1028,11 @@ export function createHands(camera, scene) {
         plug.localToWorld(plugTail.set(0, 0, 0.055)); // le manchon de la fiche, côté câble
         plugAxis.set(0, 0, 1).transformDirection(plug.matrixWorld); // le câble sort de la fiche dans son axe
         if (lead) { lead.mesh.visible = true; swing(lead, coilOut, plugTail, dt, { toDir: plugAxis }); }
+        if (hanging && anchor && anchor.parent !== scene) {
+          // La fiche branchée suit la salle (en VR, la salle se déplace avec Steve) : le câble part d'elle.
+          anchor.localToWorld(hanging.from.set(0, 0, 0.055));
+          hanging.out.set(0, 0, 1).transformDirection(anchor.matrixWorld);
+        }
         if (hanging) { hanging.mesh.visible = true; swing(hanging, hanging.from, coilIn, dt, { fromDir: hanging.out }); }
         if (anchor) anchor.visible = true;
       }
@@ -961,6 +1044,20 @@ export function createHands(camera, scene) {
     posture,
     /** Mains visibles (vue à la première personne) ou non (survol, VR). */
     setEnabled(on) { enabled = !!on; },
+    /** VR : les mains sont celles du casque (track) ; sans main suivie ni manette, rien n'est dessiné. */
+    setVR(on) {
+      vrMode = !!on;
+      if (!vrMode) { tracked[-1] = null; tracked[1] = null; }
+    },
+    get inVR() { return vrMode; },
+    /**
+     * VR : pose d'une main (`side` : -1 gauche, 1 droite), ou null si elle n'est pas là.
+     * `pose` : { matrix: Matrix4 (monde : le poignet, -z vers les doigts, +y le dos de la main),
+     * fingers: trois angles par doigt (index … auriculaire), thumb: deux angles } (handPose.mjs).
+     */
+    track(side, pose) { tracked[side < 0 ? -1 : 1] = pose || null; },
+    /** La salle (lab.mjs) : la fiche d'un câble branché y est accrochée, pour la suivre en VR. */
+    setRoom(group) { room = group || null; },
     get enabled() { return enabled; },
     /** La main droite se tend (gestes sans objet à saisir : câble, meuble). */
     reach() { reach = 1; },
@@ -1052,7 +1149,7 @@ export function createHands(camera, scene) {
         // En baie : la butée à la fin de la descente (on la sent), puis le vissage.
         const push = gesture.keys.find((k) => k.phase === 'descente');
         drop.stopAt = push ? push.at : null;
-        if (screw) Object.assign(drop, screwsOf(object, to));
+        if (screw && !vrMode) Object.assign(drop, screwsOf(object, to)); // en VR, pas de vissage animé
       }
       return new Promise((resolve) => { drop.resolve = resolve; dropping.push(drop); });
     },
@@ -1071,7 +1168,7 @@ export function createHands(camera, scene) {
      */
     plug(frame, { unplug = false } = {}) {
       endPlug();
-      if (!enabled || !cableColor || !frame) {
+      if (!enabled || vrMode || !cableColor || !frame) {
         if (frame && !unplug) feel('click'); // VR : pas de geste, mais le clic se sent
         return Promise.resolve();
       }
@@ -1155,6 +1252,7 @@ export function createHands(camera, scene) {
         anchor.position.copy(from);
         anchor.quaternion.copy(plugQuat(out));
         scene.add(anchor);
+        if (room) room.attach(anchor); // elle suit la salle (VR : la salle bouge quand Steve se téléporte)
       }
       // Le câble part du manchon de la fiche branchée (ou de la prise, sans fiche), dans son axe, et
       // revient au rouleau : il se déroule quand Steve s'éloigne, traîne au sol quand il revient.

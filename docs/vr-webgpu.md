@@ -56,6 +56,25 @@ Le panneau « Technologies » montre ce que l'appareil apporte aux gestes :
 Pour mesurer un appareil : entrer une fois en VR (en posant les manettes pour tester les mains), ressortir, puis
 ouvrir le panneau d'un clic sur la pastille « WebGPU ».
 
+## Les mains de Steve en VR
+
+Dans le laboratoire, Steve a les **mêmes mains qu'à l'écran** (paume, phalanges, ongles, manches de la blouse),
+pilotées par le casque (`src/scripts/xr/vrHands.mjs`, lu à chaque image dans les deux voies) :
+
+| Le casque fournit | La main | Les doigts | Saisir |
+| --- | --- | --- | --- |
+| **mains suivies** (`hand-tracking`) | le poignet suit l'articulation `wrist` | chaque phalange prend l'angle mesuré entre ses os (`handPose.mjs`, `readHand`) | **pincer** (pouce contre index) : « select », comme la gâchette ; **fermer la main** : reprendre, débrancher ou reposer, comme la poignée |
+| **manettes** | elle enveloppe la manette (pose de la poignée, `gripSpace`) | l'index suit la gâchette, les trois autres doigts la poignée, le pouce les boutons (`controllerHand`) | gâchette et poignée, comme avant |
+
+- Les bras partent d'épaules estimées sous le casque (le coude se calcule comme à l'écran) ; une épaule avance
+  quand la main va plus loin que le bras.
+- Ce que Steve tient suit ses mains : un **équipement entre les deux mains**, à la largeur de leur écart (il
+  retrouve sa taille en se posant), le **rouleau** dans la gauche, la **fiche** pincée dans la droite, le câble
+  souple entre eux ; la fiche du premier bout branché suit la salle quand Steve se téléporte.
+- Les gestes animés de l'écran (pas, posture, vissage, branchement) laissent la place aux vraies mains : en VR,
+  c'est l'utilisateur qui bouge ; la vibration marque la butée, les vis et le clic.
+- Les rayons restent : ce sont eux qui visent.
+
 ## Vérification (`docs/tests-appareils.md`)
 
 Chrome sans écran, WebGPU logiciel (SwiftShader), IWER (Meta Quest 3 émulé) : entrée en VR
