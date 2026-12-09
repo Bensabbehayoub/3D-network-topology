@@ -23,10 +23,11 @@ import { parseEndpoint } from '../sim/scenario.mjs';
 import { displayName } from '../sim/cli.mjs';
 import { systemOf } from '../sim/catalog.mjs';
 import {
-  FURNITURE, LAB_SCALE, canPlaceFurniture, canMount, slotAt, mountPose, mountKindsOf, unitsOf, ensureLayout,
+  FURNITURE, LAB_SCALE, canPlaceFurniture, canMount, depthOf, rackDepthOf, slotAt, mountPose, mountKindsOf, unitsOf, ensureLayout,
   addFurniture, moveFurniture, removeFurniture, mountDevice,
 } from '../render/labLayout.mjs';
 import { localize, registerStrings, t } from './i18n.mjs';
+import { vibrate } from '../xr/features.mjs';
 import { Topics } from '../sim/events.mjs';
 import { toast } from './toast.mjs';
 
@@ -40,6 +41,8 @@ registerStrings({
     'build.slotFree': '{where} — libre',
     'build.slotTaken': '{where} — occupé',
     'build.slotKind': "{where} : ce meuble ne convient pas",
+    'build.slotDepth': '{where} : trop profond — {d} cm, les rails de cette baie en acceptent {r} (25 cm restent libres à l\'arrière)',
+    'build.slotRange': '{where} : il dépasserait du haut de la baie',
     'build.rackSlot': 'Baie {n} · U{u}',
     'build.deskSlot': 'Poste de travail',
     'build.tableSlot': 'Table · place {n}',
@@ -78,6 +81,8 @@ registerStrings({
     'build.slotFree': '{where} — free',
     'build.slotTaken': '{where} — taken',
     'build.slotKind': '{where}: this furniture does not fit',
+    'build.slotDepth': '{where}: too deep — {d} cm, the rails of this rack take {r} (25 cm stay free at the back)',
+    'build.slotRange': '{where}: it would stick out of the top of the rack',
     'build.rackSlot': 'Rack {n} · U{u}',
     'build.deskSlot': 'Workstation',
     'build.tableSlot': 'Bench · place {n}',
@@ -126,6 +131,8 @@ export function initLabBuild(app) {
    *   { type: 'cable', cable, first: { device, port, point } | null } — un câble, un bout branché ou non.
    */
   let held = null;
+  // Butée en baie, vis serrée, fiche enclenchée : en VR, les manettes vibrent.
+  if (lab.hands) lab.hands.onFeel = (kind) => { if (presenting()) vibrate(app.xr && app.xr.session, kind); };
   let spot = null; // où le geste suivant poserait l'objet (calculé à chaque image)
   let busy = false; // un objet est en train de glisser vers sa place : on attend
   let vrTarget = null; // en VR : ce que vise la manette (le viseur est alors le rayon)
@@ -161,6 +168,20 @@ export function initLabBuild(app) {
     if (kind === 'rack') return t('build.rackSlot', { n: rackNumber(furnitureId), u: slot });
     if (kind === 'desk') return t('build.deskSlot');
     return t('build.tableSlot', { n: slot + 1 });
+  }
+
+  /** Pourquoi l'équipement en main ne va pas à l'emplacement visé (ou qu'il est libre). */
+  function slotText(target) {
+    const where = whereText(target.furniture, target.slot);
+    if (target.ok) return t('build.slotFree', { where });
+    if (target.reason === 'kind') return t('build.slotKind', { where });
+    if (target.reason === 'range') return t('build.slotRange', { where });
+    if (target.reason === 'depth') {
+      const item = lab.layout.furniture.find((f) => f.id === target.furniture);
+      const cm = (m) => Math.round(m * 100);
+      return t('build.slotDepth', { where, d: cm(depthOf(held.def)), r: item ? cm(rackDepthOf(FURNITURE[item.kind])) : '?' });
+    }
+    return t('build.slotTaken', { where });
   }
 
   /** Applique une opération au brouillon de l'éditeur (le crée au premier geste). Vrai si réussi. */
@@ -263,14 +284,14 @@ export function initLabBuild(app) {
     if (held.type === 'device') {
       if (refuseTooFar(target)) return true;
       if (!spot) { toast(t(mountHintKey(held.def), { units: unitsOf(held.def) }), { kind: 'error' }); return true; }
-      if (!spot.ok) { toast(t(spot.reason === 'kind' ? 'build.slotKind' : 'build.slotTaken', { where: whereText(spot.furniture, spot.slot) }), { kind: 'error' }); return true; }
+      if (!spot.ok) { toast(slotText(spot), { kind: 'error' }); return true; }
       const { def, isNew } = held;
       const { furniture, slot } = spot;
       let name = def.name;
       busy = true;
       const kind = (lab.layout.furniture.find((f) => f.id === furniture) || {}).kind;
       const intoRack = !!(kind && FURNITURE[kind] && FURNITURE[kind].kind === 'rack');
-      lab.dropHeld({ rack: intoRack }).then(() => {
+      lab.dropHeld({ rack: intoRack, furniture, slot, units: unitsOf(def) }).then(() => {
         busy = false;
         installDevice(def, isNew, furniture, slot, name);
       });
@@ -437,8 +458,7 @@ export function initLabBuild(app) {
       const what = held.isNew ? MODELS[held.def.model].name : `${held.def.name} (${MODELS[held.def.model] ? MODELS[held.def.model].name : held.def.type})`;
       let status = t(mountHintKey(held.def), { units: unitsOf(held.def) });
       if (spot) {
-        const where = whereText(spot.furniture, spot.slot);
-        status = spot.ok ? t('build.slotFree', { where }) : spot.reason === 'kind' ? t('build.slotKind', { where }) : t('build.slotTaken', { where });
+        status = slotText(spot);
       }
       const far = spot && outOfReach(aimed());
       if (far) status = tooFarText(aimed());

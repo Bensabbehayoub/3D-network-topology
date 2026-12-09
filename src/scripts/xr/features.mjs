@@ -39,6 +39,40 @@ export function canVibrate(gamepad) {
 }
 
 /**
+ * Ce qui se sent dans les gestes du laboratoire (labHands.mjs, onFeel) : force (0 … 1) et durée (ms).
+ *   stop  : l'équipement arrive en butée contre les montants de la baie (choc franc) ;
+ *   snug  : une vis serrée (petit à-coup) ;
+ *   click : le loquet d'une fiche RJ45 s'enclenche (bref et net).
+ */
+export const FEELS = Object.freeze({
+  stop: Object.freeze({ strength: 0.8, ms: 90 }),
+  snug: Object.freeze({ strength: 0.35, ms: 35 }),
+  click: Object.freeze({ strength: 0.6, ms: 25 }),
+});
+
+/**
+ * Fait vibrer les manettes de la session (`handedness` : 'left', 'right', ou toutes si absent).
+ * `feel` : un nom de FEELS ou { strength, ms }. Sans session, ou sans manette qui vibre, rien ne se
+ * passe. Retourne le nombre de manettes sollicitées.
+ */
+export function vibrate(session, feel, handedness = null) {
+  const { strength, ms } = typeof feel === 'string' ? FEELS[feel] || {} : feel || {};
+  if (!session || !(strength > 0) || !(ms > 0)) return 0;
+  let count = 0;
+  for (const source of session.inputSources || []) {
+    if (handedness && source.handedness !== handedness) continue;
+    const pad = source.gamepad;
+    if (!canVibrate(pad)) continue;
+    try {
+      if (pad.hapticActuators && pad.hapticActuators.length) pad.hapticActuators[0].pulse(strength, ms);
+      else pad.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+      count++;
+    } catch { /* une manette qui refuse : les autres vibrent quand même */ }
+  }
+  return count;
+}
+
+/**
  * Ce que la session ouverte fournit, d'après ses sources d'entrée.
  * @param {{ enabledFeatures?: string[], inputSources?: Iterable<Object> }} session
  * @param {'native'|'bridge'} mode  voie utilisée (gpuBridge.mjs)

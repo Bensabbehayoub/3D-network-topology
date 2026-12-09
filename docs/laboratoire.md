@@ -57,6 +57,18 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
   l'emplacement U, et Steve **avance avec lui** pendant qu'il le pousse le long des rails jusqu'aux montants. Les
   mains s'ouvrent, s'écartent, retombent, puis reviennent détendues. La silhouette verte s'efface dès que le geste
   commence.
+- **Monter en baie** : la plaque d'obturation du U visé est retirée, l'équipement glisse sur les rails jusqu'à ce
+  que ses oreilles touchent les montants (**butée**), puis Steve le **visse** : la main gauche le retient, la droite
+  sort un tournevis cruciforme de sa poche et serre les quatre vis des oreilles — côté droit (en bas, puis en haut),
+  puis côté gauche. Chaque vis arrive sur la pointe aimantée, s'engage dans son trou et rentre d'un quart de tour à
+  chaque tour de poignet (le poignet revient entre deux tours sans faire tourner la vis). Deux vis posées,
+  l'équipement tient : la main gauche le lâche. Steve **tourne la tête** vers la vis qu'il serre, puis range le
+  tournevis et se redresse. L'équipement porté n'a pas ses vis : elles arrivent au montage.
+- **Refus** : un emplacement occupé, un équipement qui dépasserait du haut de la baie ou **plus profond que ses
+  rails** (25 cm restent libres à l'arrière pour les câbles et l'air, comme dans la salle des équipements) est
+  refusé, et la fiche dit pourquoi (« trop profond — 62 cm, les rails de cette baie en acceptent 55 »).
+- **En VR**, les manettes **vibrent** à la butée en baie (choc franc), à chaque vis serrée (petit à-coup) et au clic
+  d'une fiche RJ45 (bref et net) : `src/scripts/xr/features.mjs` (`FEELS`, `vibrate`).
 - **Brancher un câble** : Steve s'approche de la prise (plus près que pour un équipement : un seul bras, un geste
   précis), le rouleau descend sur le côté pour ne pas cacher la façade, et la main droite, pouce vers le haut, présente
   la fiche **dans l'axe** de la prise, marque un temps d'arrêt la pointe à l'embouchure, l'enfonce lentement jusqu'au
@@ -71,9 +83,11 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
 - Les durées s'allongent avec la distance et le poids (un serveur se porte plus lentement qu'un petit routeur), et
   en marchant l'objet porté suit les mains avec un léger retard.
 
-Code : `src/scripts/render/gestures.mjs` (gestes en images clés : prendre, poser, brancher, débrancher ; calcul du
-bras, moments où le corps se penche et avance), `src/scripts/render/labHands.mjs` (corps, posture, mains et bras), `src/scripts/render/lab.mjs` (la posture
-appliquée à la caméra, `portFrame` : point et direction de sortie d'une prise), `src/scripts/ui/labBuild.mjs` (portée,
+Code : `src/scripts/render/gestures.mjs` (gestes en images clés : prendre, poser, brancher, débrancher, visser ;
+calcul du bras, moments où le corps se penche et avance), `src/scripts/render/labHands.mjs` (corps, posture, mains et bras), `src/scripts/render/lab.mjs` (la posture
+appliquée à la caméra, `portFrame` : point et direction de sortie d'une prise, `openRackSlot` : plaques
+d'obturation retirées), `src/scripts/render/labLayout.mjs` (`canMount` : U libres, profondeur),
+`src/scripts/render/deviceModels.mjs` (vis cruciformes des oreilles), `src/scripts/ui/labBuild.mjs` (portée,
 branchement après le geste). Pour câbler, le rouleau (ses spires
 tournées vers Steve) est dans la main gauche, la fiche pincée entre le pouce et l'index de la droite, et le câble va,
 continu, du rouleau à la fiche ; une fois le premier bout branché, il part de la fiche restée dans la prise et revient

@@ -14,7 +14,10 @@
 //   brancher : approche (la fiche devant la prise, dans son axe) → alignement (la pointe à
 //             l'embouchure, un temps d'arrêt) → insertion (lente) → clic (le loquet s'enclenche)
 //             → vérification (on tire un peu dessus) → relâchement ;
-//   débrancher : approche → saisie → appui (sur le loquet) → retrait → transport (vers Steve).
+//   débrancher : approche → saisie → appui (sur le loquet) → retrait → transport (vers Steve) ;
+//   visser (baie) : outil (le tournevis sort de la poche) → pour chaque vis : approche → engagement
+//             (la pointe dans l'empreinte) → vissage (quarts de tour du poignet, la vis avance ; entre
+//             deux, le poignet revient sans la vis) → retrait ; → rangement (le tournevis retourne en poche).
 //
 // Le point d'approche est un décalage depuis la place finale : au-dessus pour une table ; l'étape
 // des baies (montage le long des rails) donnera un axe horizontal, devant la baie.
@@ -85,7 +88,9 @@ function plan(start, steps) {
   let at = 0;
   for (const step of steps) {
     at += Math.max(1, Math.round(step.ms));
-    keys.push({ at, p: step.p, q: step.q, ease: step.ease || 'inOut', phase: step.phase, cue: step.cue || 'none' });
+    const key = { at, p: step.p, q: step.q, ease: step.ease || 'inOut', phase: step.phase, cue: step.cue || 'none' };
+    if (step.screw !== undefined) key.screw = step.screw;
+    keys.push(key);
   }
   return { duration: at, keys };
 }
@@ -181,6 +186,86 @@ export function planUnplug({ port, out, q, reach = 0.4 }) {
     { phase: 'retrait', cue: 'grip', p: at(0.08), q, ms: 230, ease: 'out' },
     { phase: 'transport', cue: 'hold', p: at(0.08), q, ms: 420, ease: 'linear' },
   ]);
+}
+
+/** Produit de deux quaternions [x, y, z, w] (a puis b, dans le repère de a). */
+function multiply(a, b) {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+/** Rotation d'angle `a` autour de l'axe z (celui du tournevis). */
+const aroundZ = (a) => [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
+
+/** Une vis sort de cette longueur (m) avant d'être serrée. */
+export const SCREW_TRAVEL = 0.005;
+/** Tours de poignet pour serrer une vis (un quart de tour chacun). */
+export const SCREW_TWISTS = 2;
+// Un tour de poignet : un quart de tour (la vis tourne d'autant). Au total un demi-tour : l'empreinte
+// cruciforme finit dans la même position que sur l'équipement installé.
+const TWIST = Math.PI / 2;
+const REGRIP = -0.3; // le poignet revient un peu en arrière (sans la vis) avant le tour suivant
+
+/**
+ * Visser un équipement dans sa baie, vis après vis. Les positions sont celles de la POINTE du
+ * tournevis ; `q` l'oriente vers les vis (son axe z sort de la vis, comme `out`), le tour de
+ * poignet tourne autour de cet axe. Chaque vis dépasse de SCREW_TRAVEL au départ et rentre à
+ * chaque tour de poignet ; la pointe la suit.
+ * @param {{ screws: number[][], out: number[], q: number[] }} o
+ *   screws : têtes des vis une fois serrées (dans l'ordre du vissage) ; out : direction de sortie
+ */
+export function planScrews({ screws, out, q }) {
+  const at = (p, d) => add(p, scale(out, d));
+  // Angle compté dans le sens des aiguilles d'une montre, vu de face (le sens qui serre) : autour de -z.
+  const turned = (a) => multiply(q, aroundZ(-a));
+  const first = screws[0];
+  const steps = [{ phase: 'outil', cue: 'tool', p: at(first, 0.05), q: turned(REGRIP), ms: 420, ease: 'linear' }];
+  screws.forEach((head, screw) => {
+    const travel = screw === 0 ? 0 : length(sub(head, screws[screw - 1]));
+    steps.push({ phase: 'approche', cue: 'hold', p: at(head, 0.03), q: turned(REGRIP), ms: screw === 0 ? 200 : clamp(180 + 700 * travel, 220, 440), screw });
+    steps.push({ phase: 'engagement', cue: 'hold', p: at(head, SCREW_TRAVEL), q: turned(REGRIP), ms: 130, ease: 'gentle', screw });
+    for (let k = 1; k <= SCREW_TWISTS; k += 1) {
+      const depth = SCREW_TRAVEL * (1 - k / SCREW_TWISTS);
+      steps.push({ phase: 'vissage', cue: 'twist', p: at(head, depth), q: turned(REGRIP + TWIST), ms: 180, ease: 'inOut', screw });
+      if (k < SCREW_TWISTS) steps.push({ phase: 'vissage', cue: 'regrip', p: at(head, depth), q: turned(REGRIP), ms: 90, ease: 'inOut', screw });
+    }
+    steps.push({ phase: 'retrait', cue: 'hold', p: at(head, 0.03), q: turned(REGRIP), ms: 110, ease: 'out', screw });
+  });
+  steps.push({ phase: 'rangement', cue: 'tool', p: at(screws[screws.length - 1], 0.03), q: turned(REGRIP), ms: 420, ease: 'linear' });
+  return plan({ p: at(first, 0.05), q: turned(REGRIP) }, steps);
+}
+
+/**
+ * Vis numéro `screw` : part serrée (0 … 1) et angle dont elle a tourné (rad), au temps `ms`.
+ * Elle ne tourne que pendant les tours de poignet (pas quand le poignet revient).
+ */
+export function screwState({ keys }, ms, screw) {
+  let done = 0;
+  let total = 0;
+  for (let i = 1; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (key.screw !== screw || key.cue !== 'twist') continue;
+    const span = key.at - keys[i - 1].at;
+    total += span;
+    done += span * EASE.inOut(clamp((ms - keys[i - 1].at) / span, 0, 1));
+  }
+  const share = total ? done / total : 0;
+  return { share, angle: share * SCREW_TWISTS * TWIST };
+}
+
+/**
+ * Le tournevis dans le geste de vissage : 0 en poche … 1 en main, devant les vis. Il sort pendant
+ * l'outil, rentre pendant le rangement (labHands.mjs fait passer la main par la poche).
+ */
+export function toolShare(plan, ms) {
+  const out = progress(span(plan, (k) => k.phase === 'outil'), ms);
+  const back = progress(span(plan, (k) => k.phase === 'rangement'), ms);
+  return { out, back };
 }
 
 /**

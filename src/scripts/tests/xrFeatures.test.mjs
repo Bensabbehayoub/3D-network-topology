@@ -1,7 +1,7 @@
 // Fonctions WebXR demandées et réellement fournies (src/scripts/xr/features.mjs), sans navigateur.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OPTIONAL_FEATURES, HAND_JOINTS, apiSupport, canVibrate, sessionCapabilities, mergeCapabilities, watchSession, rememberCapabilities, recallCapabilities } from '../xr/features.mjs';
+import { OPTIONAL_FEATURES, HAND_JOINTS, FEELS, vibrate, apiSupport, canVibrate, sessionCapabilities, mergeCapabilities, watchSession, rememberCapabilities, recallCapabilities } from '../xr/features.mjs';
 
 /** Fausse session WebXR : sources d'entrée modifiables et évènement « inputsourceschange ». */
 function fakeSession({ features = null, sources = [] } = {}) {
@@ -72,4 +72,23 @@ test('XR : la dernière session est gardée d\'une visite à l\'autre', () => {
   const refused = { getItem() { throw new Error('refusé'); }, setItem() { throw new Error('refusé'); } };
   assert.doesNotThrow(() => rememberCapabilities(seen, refused));
   assert.equal(recallCapabilities(refused), null);
+});
+
+test('vibration : butée, vis serrée et clic font vibrer les manettes qui le peuvent', () => {
+  const pulses = [];
+  const effects = [];
+  const sources = [
+    { handedness: 'right', gamepad: { hapticActuators: [{ pulse: (strength, ms) => pulses.push([strength, ms]) }] } },
+    { handedness: 'left', gamepad: { vibrationActuator: { playEffect: (type, o) => effects.push([type, o.strongMagnitude, o.duration]) } } },
+    { handedness: 'none', hand: {} }, // une main suivie ne vibre pas
+  ];
+  assert.equal(vibrate({ inputSources: sources }, 'stop'), 2);
+  assert.deepEqual(pulses, [[FEELS.stop.strength, FEELS.stop.ms]]);
+  assert.deepEqual(effects, [['dual-rumble', FEELS.stop.strength, FEELS.stop.ms]]);
+  assert.equal(vibrate({ inputSources: sources }, 'click', 'right'), 1, 'seulement la main droite');
+  assert.ok(FEELS.stop.strength > FEELS.click.strength && FEELS.click.strength > FEELS.snug.strength, 'la butée se sent plus que le clic, le clic plus qu\'une vis');
+  // Sans session, effet inconnu, manette qui refuse : rien ne casse.
+  assert.equal(vibrate(null, 'stop'), 0);
+  assert.equal(vibrate({ inputSources: sources }, 'inconnu'), 0);
+  assert.equal(vibrate({ inputSources: [{ gamepad: { hapticActuators: [{ pulse: () => { throw new Error('non'); } }] } }] }, 'snug'), 0);
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import {
-  FURNITURE, EMPTY_ROOM, mountKindOf, mountKindsOf, ensureLayout, unitsOf, footprint, canPlaceFurniture, canMount, firstFreeSlot, slotAt, mountPose,
+  FURNITURE, EMPTY_ROOM, RACK_REAR_SPACE, rackDepthOf, depthOf, mountKindOf, mountKindsOf, ensureLayout, unitsOf, footprint, canPlaceFurniture, canMount, firstFreeSlot, slotAt, mountPose,
   autoLayout, layoutOf, addFurniture, moveFurniture, removeFurniture, mountDevice, toRoomPoint, toLocalPoint, LayoutError,
 } from '../render/labLayout.mjs';
 import { readScenario } from './helpers.mjs';
@@ -155,4 +155,21 @@ test('salle : un équipement ajouté hors du labo (mode classique) reçoit une p
   const pcAdded = B.addDevice(draft, 'host', {});
   const layout2 = layoutOf(pcAdded.draft);
   assert.equal(FURNITURE[layout2.furniture.find((f) => f.id === layout2.mounts[pcAdded.id].on).kind].kind, 'desk'); // un bureau rien que pour lui
+});
+
+test('baie : un équipement plus profond que ses rails est refusé (25 cm gardés à l\'arrière)', async () => {
+  const { MODELS } = await import('../sim/catalog.mjs');
+  for (const kind of ['rack12', 'rack6']) {
+    assert.ok(Math.abs(rackDepthOf(FURNITURE[kind]) - (FURNITURE[kind].size[1] - RACK_REAR_SPACE)) < 1e-9);
+  }
+  // Le serveur 2U (55 cm) est le plus profond du catalogue : il tient, au centimètre près.
+  assert.ok(Math.abs(depthOf(srv) - 0.55) < 1e-9);
+  assert.ok(depthOf(srv) <= rackDepthOf(FURNITURE.rack6) + 1e-9);
+  // Tous les modèles de baie du catalogue tiennent dans les deux baies du laboratoire.
+  const layout = { room: { ...EMPTY_ROOM }, furniture: [{ id: 'r', kind: 'rack12', x: 0, z: 0, rot: 0 }, { id: 'b', kind: 'rack6', x: 3, z: 0, rot: 0 }], mounts: {} };
+  for (const [model, spec] of Object.entries(MODELS)) {
+    const def = { id: 'x', type: spec.type, model, position: [0, 0, 0] };
+    if (!mountKindsOf(def).includes('rack')) continue;
+    for (const rack of ['r', 'b']) assert.notEqual(canMount(layout, [def], def, rack, 1).reason, 'depth', `${model} dans ${rack}`);
+  }
 });
