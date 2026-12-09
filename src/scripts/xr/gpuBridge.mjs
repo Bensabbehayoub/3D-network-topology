@@ -51,10 +51,11 @@ function canvasSurface(canvas) {
  */
 function createRig(session) {
   const hands = [new THREE.Group(), new THREE.Group()];
-  for (const hand of hands) {
+  hands.forEach((hand, i) => {
     hand.matrixAutoUpdate = false;
     hand.visible = false;
-  }
+    hand.userData.handedness = i === 0 ? 'left' : 'right';
+  });
   const slotOf = (source) => {
     const sources = [...session.inputSources].filter((item) => item.targetRaySpace);
     const index = source.handedness === 'left' ? 0 : source.handedness === 'right' ? 1 : sources.indexOf(source);
@@ -64,7 +65,12 @@ function createRig(session) {
   for (const type of ['select', 'selectstart', 'selectend', 'squeeze']) session.addEventListener(type, relay);
   return {
     getController: (index) => hands[index],
+    // Image XR en cours et espace de référence : les mains suivies s'y lisent (vrHands.mjs).
+    frame: null,
+    space: null,
     update(frame, space) {
+      this.frame = frame;
+      this.space = space;
       for (const hand of hands) hand.visible = false;
       for (const source of session.inputSources) {
         if (!source.targetRaySpace) continue;

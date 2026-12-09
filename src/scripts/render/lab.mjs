@@ -115,6 +115,7 @@ export function createLab(render, sim) {
   const ghost = new THREE.Group();
   ghost.name = 'apercu';
   const hands = createHands(camera, scene);
+  hands.setRoom(room); // la fiche d'un câble branché suit la salle (en VR, la salle bouge autour de Steve)
   let layout = layoutOf(null);
   // La salle porte et reçoit des ombres : le rendu recadre sa lumière sur elle quand elle est visible.
   if (render.shadowRoots) render.shadowRoots.add(room);
@@ -599,6 +600,7 @@ export function createLab(render, sim) {
   const baseFov = camera.fov;
   function step(dt) {
     hands.setEnabled(active && mode === 'walk' && !render.isPresenting() && !vr.on);
+    hands.setVR(active && vr.on); // en VR, les mains suivent le casque (src/scripts/xr/vrHands.mjs)
     const fov = active && mode === 'walk' && !render.isPresenting() ? WALK_FOV : baseFov;
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     const moving = keys.size > 0 || move.x !== 0 || move.y !== 0;

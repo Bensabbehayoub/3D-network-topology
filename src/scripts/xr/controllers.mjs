@@ -98,6 +98,9 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
       }
     };
     controller.addEventListener('select', onSelect);
+    // Voie native : quelle main tient cette manette (le pont le sait déjà : gauche, puis droite).
+    const onConnected = (event) => { if (event.data && event.data.handedness) controller.userData.handedness = event.data.handedness; };
+    controller.addEventListener('connected', onConnected);
     // Poignée latérale (grip) : reprendre ce qui est visé (équipement, meuble), débrancher une
     // prise, ou reposer ce qu'on a en main.
     const onSqueeze = () => {
@@ -110,7 +113,7 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
     };
     controller.addEventListener('squeeze', onSqueeze);
     render.scene.add(controller);
-    return { controller, line, onSelect, onSqueeze };
+    return { controller, line, onSelect, onSqueeze, onConnected };
   });
 
   // Anneau posé au sol là où l'on va se téléporter.
@@ -165,6 +168,11 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
 
   return {
     hands,
+    /** Une main suivie se ferme (vrHands.mjs) : comme serrer la poignée de la manette de cette main. */
+    squeeze(handedness) {
+      const hand = hands.find((h) => h.controller.userData.handedness === handedness);
+      if (hand) hand.onSqueeze();
+    },
     dispose() {
       offFrame();
       render.scene.remove(marker);
@@ -173,6 +181,7 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
       for (const hand of hands) {
         hand.controller.removeEventListener('select', hand.onSelect);
         hand.controller.removeEventListener('squeeze', hand.onSqueeze);
+        hand.controller.removeEventListener('connected', hand.onConnected);
         hand.controller.remove(hand.line);
         hand.line.material.dispose();
         render.scene.remove(hand.controller);
