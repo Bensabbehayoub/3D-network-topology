@@ -143,6 +143,8 @@ export function createLab(render, sim) {
   const move = { x: 0, y: 0 }; // joystick tactile (-1 … 1)
   let target = null;
   let targetClock = 0;
+  let inputPaused = false;
+  const buildListeners = new Set();
   const raycaster = new THREE.Raycaster();
   raycaster.far = REACH;
 
@@ -345,6 +347,7 @@ export function createLab(render, sim) {
     // Des milliers de pièces fixes deviennent une centaine de maillages (un par matériau).
     mergedMeshes = mergeStatic(room);
     placeAnnex(); // l'aile des équipements suit le passage (le labo peut avoir changé de taille)
+    for (const fn of buildListeners) fn();
   }
 
   /**
@@ -535,10 +538,12 @@ export function createLab(render, sim) {
 
   const baseFov = camera.fov;
   function step(dt) {
-    hands.setEnabled(active && mode === 'walk' && !render.isPresenting() && !vr.on);
+    hands.setEnabled(active && !inputPaused && mode === 'walk' && !render.isPresenting() && !vr.on);
     const fov = active && mode === 'walk' && !render.isPresenting() ? WALK_FOV : baseFov;
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     const moving = keys.size > 0 || move.x !== 0 || move.y !== 0;
+    // Le panneau CCTV masque les mains et suspend navigation/visibilité, sans doubler leur mise à jour.
+    if (inputPaused) { hands.update(dt, { moving: false }); return; }
     if (active) updateRooms(dt);
     if (!active || mode !== 'walk' || render.isPresenting()) { hands.update(dt, { moving }); return; }
     const seconds = dt / 1000;
@@ -747,7 +752,7 @@ export function createLab(render, sim) {
   function aimRaw(origin, direction) {
     raycaster.set(origin, direction);
     raycaster.far = PACKET_REACH;
-    const roots = inAnnex ? (vr.on ? annex.vrRoots : annex.pickables) : (vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits]);
+    const roots = inAnnex ? (vr.on ? annex.vrRoots : annex.pickables) : (vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits, ...(render.surveillance ? [render.surveillance.station.root] : [])]);
     const hits = raycaster.intersectObjects(roots, true);
     lastHits = hits;
     raycaster.far = REACH;
@@ -769,6 +774,7 @@ export function createLab(render, sim) {
         if (data && data.kind === 'packet') return { kind: 'packet', packet: data.packet, distance: hit.distance };
         if (hit.distance > REACH) continue; // équipements, étagère, sol : à portée de main seulement
         const point = room.worldToLocal(hit.point.clone()).toArray();
+        if (data && data.kind === 'surveillance') return { kind: 'surveillance', distance: hit.distance, point };
         if (data && data.kind === 'device') return { kind: 'device', id: data.id, distance: hit.distance, point, port: portAt(data.id, point), object };
         if (data && data.kind === 'furniture') return { kind: 'furniture', id: data.id, furniture: data.furniture, distance: hit.distance, point };
         if (data && data.kind === 'catalog') return { kind: 'catalog', type: data.type, model: data.model, distance: hit.distance, object };
@@ -803,8 +809,8 @@ export function createLab(render, sim) {
   let annexLoading = null;
 
   /** Charge l'aile (une fois) : en arrière-plan peu après l'entrée dans le labo, ou au premier passage. */
-  async function ensureAnnex() {
-    if (annex) return annex;
+  async function ensureAnnex({ remote = false } = {}) {
+    if (annex) { if (!remote) annex.prebuild(); return annex; }
     annexLoading = annexLoading || import('./equipment/annex.mjs');
     const { createAnnex } = await annexLoading;
     if (!annex) {
@@ -815,10 +821,13 @@ export function createLab(render, sim) {
         notify: (code, detail) => { for (const fn of listeners.notice) fn(code, detail); },
         // Salle du mobilier : les mêmes meubles que ceux du labo (une baie neuve, sans équipement).
         furnitureModel: (kind) => furnitureModel({ id: 'apercu', kind, x: 0, z: 0, rot: 0 }, []),
+        onRoomBuilt: (id, made) => render.surveillance?.installRoom(id, made),
+        onRoomDisposed: (id) => render.surveillance?.unbindRoom(id),
       });
       if (vr.on) vrRoot.add(annex.group);
       placeAnnex();
-      annex.prebuild();
+      render.surveillance?.attachAnnex(annex);
+      if (!remote) annex.prebuild();
     }
     return annex;
   }
@@ -913,6 +922,7 @@ export function createLab(render, sim) {
 
   /** Un clic au viseur : la porte de l'annexe ; le reste revient à l'interface. */
   function tap(hit) {
+    if (inputPaused) return;
     if (inAnnex && annexGesture(hit)) return;
     if (hit && hit.kind === 'annexDoor') { toggleEquipmentRoom(); return; }
     for (const fn of listeners.tap) fn(hit);
@@ -1057,14 +1067,14 @@ export function createLab(render, sim) {
     return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   };
   window.addEventListener('keydown', (event) => {
-    if (!active || typing(event)) return;
+    if (!active || inputPaused || typing(event)) return;
     keys.add(event.code);
     if (mode === 'walk' && /^(Arrow|Space)/.test(event.code)) event.preventDefault();
   });
   window.addEventListener('keyup', (event) => keys.delete(event.code));
   // F dans l'aile des équipements : prendre ce que l'on vise, ou poser ce que l'on tient (ailleurs, le remettre en place).
   window.addEventListener('keydown', (event) => {
-    if (!active || !inAnnex || !annex || event.code !== 'KeyF' || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!active || inputPaused || !inAnnex || !annex || event.code !== 'KeyF' || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
     if (!annex.held) { annexGesture(target); return; }
     if (target && (target.kind === 'rackBay' || target.kind === 'annexFloor')) annexGesture(target);
     else { annex.putBack(); refreshTarget(); }
@@ -1074,7 +1084,7 @@ export function createLab(render, sim) {
   // Souris : verrouillée, elle tourne la tête ; sur écran tactile, on glisse pour regarder.
   let drag = null;
   canvas.addEventListener('pointerdown', (event) => {
-    if (!active || mode !== 'walk') return;
+    if (!active || inputPaused || mode !== 'walk') return;
     if (event.pointerType === 'mouse') {
       event.stopImmediatePropagation(); // ni sélection au hasard, ni glisser-déposer de l'éditeur
       if (event.button !== 0) return;
@@ -1091,7 +1101,7 @@ export function createLab(render, sim) {
     event.stopImmediatePropagation();
   }, true);
   canvas.addEventListener('pointermove', (event) => {
-    if (!active || mode !== 'walk') return;
+    if (!active || inputPaused || mode !== 'walk') return;
     if (document.pointerLockElement === canvas) {
       turn(event.movementX, event.movementY);
       event.stopImmediatePropagation();
@@ -1105,10 +1115,10 @@ export function createLab(render, sim) {
   }, true);
   canvas.addEventListener('pointerup', (event) => {
     if (drag && drag.id === event.pointerId) {
-      const tap = drag.moved < 8;
+      const isTap = drag.moved < 8;
       drag = null;
       // Un appui bref sur un objet : comme un clic au viseur, mais à l'endroit touché.
-      if (tap) {
+      if (isTap) {
         const rect = canvas.getBoundingClientRect();
         const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(ndc, camera);
@@ -1139,6 +1149,17 @@ export function createLab(render, sim) {
   return {
     enter,
     exit,
+    get inputPaused() { return inputPaused; },
+    /** Suspend les commandes sans changer la position, la visée, le mode, ni l'objet tenu. */
+    suspendInput() {
+      const previous = inputPaused;
+      inputPaused = true; keys.clear(); move.x = 0; move.y = 0; drag = null;
+      return () => { inputPaused = previous; keys.clear(); move.x = 0; move.y = 0; drag = null; };
+    },
+    get height() { return ROOM_HEIGHT; },
+    get surveillanceExclusions() { return [ghost]; },
+    onBuild(fn) { buildListeners.add(fn); return () => buildListeners.delete(fn); },
+    ensureAnnexForRemoteView: () => ensureAnnex({ remote: true }),
     get active() { return active; },
     /** Plan de la salle affichée (labLayout.mjs). */
     get layout() { return layout; },

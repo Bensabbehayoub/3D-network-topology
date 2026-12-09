@@ -25,6 +25,7 @@ import { cableColor } from '../cableRoute.mjs';
 import { takeFromPlan, placeInPlan, uAt } from './rackPlan.mjs';
 import { ROOMS, ROOM_BY_ID, ROOM_PLANS, roomOffset, roomCenterZ, roomRect, corridorRect, locate } from './rooms.mjs';
 import { DOOR_OPENING } from '../wallOpening.mjs';
+import { withVisibility } from '../surveillance/renderScope.mjs';
 
 /** Donnée de visée (`userData.kind`) portée par un objet ou l'un de ses parents. */
 function dataOf(hit) {
@@ -49,7 +50,8 @@ const MODEL_SIZE = 0.45;
  *   furnitureModel : constructeur des meubles du labo (salle du mobilier).
  *   background : construit les salles l'une après l'autre en arrière-plan (sinon, à la demande seulement).
  */
-export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {}, furnitureModel = null, background = true }) {
+export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {}, furnitureModel = null, background = true,
+  onRoomBuilt = () => {}, onRoomDisposed = () => {} }) {
   const group = new THREE.Group();
   group.name = 'aile-equipements';
   group.visible = false;
@@ -67,9 +69,16 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
   let held = null; // { room, from: plan } équipement | { reel, room } bobine | { furniture } meuble
   let queue = null;
   let version = 0; // change à chaque salle construite ou reconstruite (le labo relit alors worldRects)
+  let disposed = false;
+  let buildTimer = null;
 
-  function build(id) {
-    if (built[id]) return built[id];
+  function build(id, remote = false) {
+    if (disposed) throw new Error('Equipment wing disposed');
+    if (!ROOM_BY_ID[id]) throw new Error(`Unknown room: ${id}`);
+    if (built[id]) {
+      if (!remote && built[id].remoteOnly) { built[id].remoteOnly = false; version += 1; showRooms(); }
+      return built[id];
+    }
     const room = ROOM_BY_ID[id];
     const made = createEquipmentRoom({ plan: plans[id], furnitureModel });
     const { dx, dz } = roomOffset(room);
@@ -78,9 +87,9 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     made.group.visible = false;
     group.add(made.group);
     built[id] = made;
-    version += 1;
-    refreshPickables();
-    showRooms();
+    made.remoteOnly = remote;
+    onRoomBuilt(id, made, plans[id]);
+    if (!remote) { version += 1; showRooms(); }
     return made;
   }
 
@@ -96,6 +105,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     const old = built[id];
     if (!old) return;
     delete built[id];
+    onRoomDisposed(id, old);
     group.remove(old.group);
     if (shadowRoots && shadowed === old.group) { shadowRoots.delete(old.group); shadowed = null; }
     old.dispose();
@@ -113,7 +123,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
 
   function showRooms() {
     const show = new Set(group.visible ? wanted() : []);
-    for (const id of Object.keys(built)) built[id].group.visible = show.has(id);
+    for (const id of Object.keys(built)) built[id].group.visible = !built[id].remoteOnly && show.has(id);
     refreshPickables();
     const current = here.place === 'room' && built[here.room.id] ? built[here.room.id].group : null;
     if (shadowRoots && current !== shadowed) {
@@ -125,15 +135,16 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
 
   /** Construit les salles restantes l'une après l'autre, sans bloquer l'image (les plus proches d'abord). */
   function prebuild() {
-    if (queue || !background) return;
+    if (queue || !background || disposed) return;
     queue = ROOMS.slice().sort((a, b) => a.index - b.index).map((room) => room.id);
     const next = () => {
-      while (queue.length && built[queue[0]]) queue.shift();
+      if (disposed) return;
+      while (queue.length && built[queue[0]] && !built[queue[0]].remoteOnly) queue.shift();
       if (!queue.length) return;
       build(queue.shift());
-      setTimeout(next, 120);
+      buildTimer = setTimeout(next, 120);
     };
-    setTimeout(next, 0);
+    buildTimer = setTimeout(next, 0);
   }
 
   // ------------------------------------------------------------------ ce que Steve tient
@@ -180,6 +191,14 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
 
   const api = {
     group,
+    corridorGroup: corridor.group,
+    /** Construit depuis le plan courant sans visibilité, collision, visée, ni changement de salle du joueur. */
+    ensureRoomForRemoteView(id) { return build(id, true); },
+    withRemoteRoomVisibility(id, callback) {
+      const made = built[id];
+      if (!made) throw new Error(`Remote room not prepared: ${id}`);
+      return withVisibility({ show: [made.group, corridor.group] }, callback);
+    },
     /** Cibles de la visée sur ordinateur (volumes invisibles des salles affichées). */
     get pickables() { return pickables; },
     /** Cibles de la visée en VR : tout le groupe (le sol se vise pour s'y téléporter). */
@@ -220,7 +239,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
         const wall = room.side < 0 ? c.minX : c.maxX;
         areas.push(move({ minX: wall - radius - 0.2, maxX: wall + radius + 0.2, minZ: dz - half, maxZ: dz + half }, 0, 0));
         const made = built[room.id];
-        if (made) for (const o of made.obstacles) obstacles.push(move(o, dx, dz));
+        if (made && !made.remoteOnly) for (const o of made.obstacles) obstacles.push(move(o, dx, dz));
       }
       const bounds = { minX: Math.min(...areas.map((a) => a.minX)), maxX: Math.max(...areas.map((a) => a.maxX)), minZ: Math.min(...areas.map((a) => a.minZ)), maxZ: 0 + pose.z };
       return { bounds, areas, obstacles };
@@ -236,8 +255,8 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       const changed = next.place !== here.place || (next.room && next.room.id) !== (here.room && here.room.id);
       here = next;
       group.visible = true;
-      if (here.place === 'room' && !built[here.room.id]) build(here.room.id);
-      if (here.place === 'corridor') for (const id of wanted()) if (!built[id] && queue === null) build(id);
+      if (here.place === 'room') build(here.room.id);
+      if (here.place === 'corridor') for (const id of wanted()) if ((built[id] && built[id].remoteOnly) || (!built[id] && queue === null)) build(id);
       if (changed || here.place === 'corridor') showRooms();
       if (here.place !== 'lab') prebuild();
       return { place: here.place, room: here.place === 'room' ? here.room : null, labVisible: here.place !== 'room', changed };
@@ -372,9 +391,11 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     },
 
     dispose() {
+      if (disposed) return;
+      disposed = true; clearTimeout(buildTimer); queue = null;
       release();
       if (shadowRoots && shadowed) shadowRoots.delete(shadowed);
-      for (const made of Object.values(built)) made.dispose();
+      for (const [id, made] of Object.entries(built)) { onRoomDisposed(id, made); made.dispose(); }
       corridor.dispose();
       scene.remove(group);
     },

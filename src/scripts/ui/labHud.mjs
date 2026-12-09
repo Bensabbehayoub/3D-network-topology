@@ -189,7 +189,7 @@ export function initLabHud(app) {
       card.hidden = false;
       return;
     }
-    if (!target) { card.hidden = true; return; }
+    if (!target || target.kind === 'surveillance') { card.hidden = true; return; }
     let title = ''; let lines = []; let hint = '';
     if (target.kind === 'device') {
       const def = sim.scenario.devices.find((d) => d.id === target.id);
@@ -277,6 +277,8 @@ export function initLabHud(app) {
 
   /** `what` : 'select' | 'console' — sur la cible du viseur (ou celle passée). */
   function act(what, target = lab.target) {
+    if (lab.inputPaused) return;
+    if (target?.kind === 'surveillance' && !build?.held) { app.surveillance?.open(target); return; }
     if (!target && !(build && build.held)) target = lastTouched; // mains pleines : pas d'ancienne cible
     if (build && what !== 'console' && build.click(target)) { paintCard(lab.target); return; }
     if (!target) return;
