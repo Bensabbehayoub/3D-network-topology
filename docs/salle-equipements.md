@@ -27,10 +27,19 @@ est séparé de celui de la simulation (`sim/catalog.mjs`), qui reste inchangé.
   l'équipement y tient ; clic ou F le pose (dans n'importe quelle baie de n'importe quelle salle). F en visant autre chose le remet où il était.
   Une vitrine (salles sans fil, accès Internet, postes) ne se vide pas : on en prend un exemplaire. Un geste qui produirait un plan invalide
   (U pris, trop profond, passage bloqué) est refusé : le plan passe toujours par `validatePlan`.
-- **Rapporter au labo** : en repassant dans le labo, ce qui a un équivalent dans la simulation arrive dans les mains de Steve, comme s'il venait
-  des étagères du labo : un routeur, commutateur, pare-feu, serveur ou poste (`carry` : le modèle simulé équivalent, `labModelOf`), une bobine de
-  câble cuivre ou fibre multimode (`simCableOf` : Cat 5e, Cat 6, Cat 6A, fibre), un **meuble** de la salle du mobilier. **E** sur l'objet visé fait
-  la même chose en un geste (Steve revient au labo avec). Le reste (panneaux, onduleurs, bornes…) reste dans l'aile.
+- **Gestes** : ceux du labo (`labHands.mjs`). Pour prendre, les mains vont chercher l'équipement là où il est (baie, sol, vitrine),
+  le saisissent par les flancs et le rapportent ; pour le poser dans une baie, Steve l'aligne devant les rails, le pousse jusqu'à la
+  butée et serre les vis de ses oreilles au tournevis ; au sol, il le descend à sa place ; F ailleurs le remet à sa place par le même
+  geste. La salle (fusionnée) n'est reconstruite qu'une fois le geste fini (`annex.mjs`, `poseIn`, `dropHeldTo`).
+- **Rapporter au labo** : en repassant dans le labo, l'objet arrive dans les mains de Steve, comme s'il venait des étagères du labo :
+  - un équipement **garde son apparence** dans le labo (champ `look` de l'équipement) ; la simulation fait tourner son équivalent :
+    `carry` (`brands.mjs`), sinon d'après ce qu'il fait — point d'accès ou contrôleur Wi-Fi → petit commutateur, modem ou terminal
+    fibre → routeur, téléphone IP → poste (`src/scripts/render/labLook.mjs`, `labEquivalentOf`). Il s'installe là où il va
+    vraiment : en baie, sur une table (boîtier de bureau, point d'accès), sur un bureau (tour, portable, téléphone) ;
+  - un **accessoire passif** (panneau de brassage, onduleur, multiprise, passe-câbles, KVM) s'installe en baie comme élément du plan
+    de la salle (`lab.fixtures`), hors du réseau simulé ;
+  - une bobine de câble cuivre ou fibre multimode (`simCableOf`) ; un **meuble** de la salle du mobilier.
+  **E** sur l'objet visé fait la même chose en un geste (Steve revient au labo avec). Seule la multiprise verticale 0U reste dans l'aile.
 - **Meubles** : la salle du mobilier remplace l'ancienne étagère « Mobilier » du labo. On y prend une baie (12U ou 6U), un poste de travail ou une
   table ; de retour au labo, sa silhouette suit le regard au sol (R : tourner), un clic le pose (`labBuild.takeNewFurniture`).
 - **VR** : la gâchette sur un meuble de la salle du mobilier ramène au labo avec le meuble ; les autres équipements de l'aile affichent leur fiche.

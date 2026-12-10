@@ -51,7 +51,12 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
   **redresse**. La caméra suit ses yeux : les mains arrivent vraiment sur l'objet au lieu de se refermer dans le vide.
 - **Prendre** : les deux mains partent vers l'objet là où il est (étagère, meuble), s'ouvrent, se posent sur ses
   flancs (paume contre le flanc, doigts vers l'avant et repliés sous l'arête), se referment, puis le soulèvent ; Steve
-  se redresse en le rapportant devant lui.
+  se redresse en le rapportant devant lui. Chaque main prend une vraie pièce, à la hauteur où elle atteint son côté :
+  pour un poste de travail, la droite tient la tour, la gauche le bord de l'écran, doigts passés derrière la dalle (un
+  bord mince se tient par la tranche).
+- **Matériel de l'aile des équipements** : rapporté au labo, il garde son apparence de marque et s'installe là où il va
+  vraiment (baie, table, bureau) ; la simulation fait tourner son équivalent ; un accessoire passif (panneau de
+  brassage, onduleur…) s'installe en baie, hors du réseau simulé (voir [salle-equipements.md](salle-equipements.md)).
 - **Poser** : Steve s'approche de la place, les mains l'accompagnent, déjà orienté, marquent un temps d'arrêt, puis
   le descendent lentement sur une table ou un bureau ; dans une **baie**, il arrive **par l'avant**, aligné devant
   l'emplacement U, et Steve **avance avec lui** pendant qu'il le pousse le long des rails jusqu'aux montants. Les

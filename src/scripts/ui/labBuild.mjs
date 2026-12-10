@@ -23,11 +23,12 @@ import { parseEndpoint } from '../sim/scenario.mjs';
 import { displayName } from '../sim/cli.mjs';
 import { systemOf } from '../sim/catalog.mjs';
 import {
-  FURNITURE, LAB_SCALE, canPlaceFurniture, canMount, depthOf, rackDepthOf, slotAt, mountPose, mountKindsOf, unitsOf, ensureLayout,
+  FURNITURE, LAB_SCALE, canPlaceFurniture, canMount, depthOf, rackDepthOf, placeFixture, removeFixture, slotAt, mountPose, mountKindsOf, unitsOf, ensureLayout,
   addFurniture, moveFurniture, removeFurniture, mountDevice,
 } from '../render/labLayout.mjs';
 import { localize, registerStrings, t } from './i18n.mjs';
 import { vibrate } from '../xr/features.mjs';
+import { lookName } from '../render/labLook.mjs';
 import { Topics } from '../sim/events.mjs';
 import { toast } from './toast.mjs';
 
@@ -116,6 +117,7 @@ registerStrings({
 
 const SPOT_KEYS = { wall: 'build.spotWall', reserved: 'build.spotReserved', furniture: 'build.spotFurniture' };
 const NEW_ID = '__nouveau';
+const NEW_FIXTURE = '__accessoire';
 /** Portée de Steve (m, à l'horizontale) : un pas (60 cm au plus, labHands.mjs) et le bras. Au-delà, il doit s'approcher pour prendre, poser ou brancher. */
 export const HAND_REACH = 1.25;
 
@@ -209,12 +211,28 @@ export function initLabBuild(app) {
   }
 
   // ------------------------------------------------------------------ prendre
-  function takeNewDevice(type, model, from = null) {
+  /**
+   * Un nouvel équipement en main. `look` : le matériel de marque de l'aile des équipements dont il garde
+   * l'apparence (labLook.mjs) ; la simulation fait tourner `model`.
+   */
+  function takeNewDevice(type, model, from = null, look = null) {
     release();
-    held = { type: 'device', def: { id: NEW_ID, type, model, name: MODELS[model].name }, isNew: true };
+    held = { type: 'device', def: { id: NEW_ID, type, model, name: look ? lookName(look, lang()) : MODELS[model].name, ...(look ? { look } : {}) }, isNew: true };
     lab.holdDevice(held.def, from); // il glisse de l'étagère jusqu'aux mains
     lab.hands.reach();
   }
+  /**
+   * Un accessoire passif en main (panneau de brassage, onduleur, multiprise… : labLook.mjs) : il s'installe en baie
+   * comme un équipement, mais n'est pas dans le réseau simulé. `id` : celui d'un accessoire déjà installé (repris).
+   */
+  function takeFixture(look, from = null, id = null) {
+    release();
+    held = { type: 'device', fixture: true, def: { id: id || NEW_FIXTURE, look, name: lookName(look, lang()) }, isNew: !id };
+    lab.holdDevice(held.def, from);
+    if (id) lab.hideDevice(id, true);
+    lab.hands.reach();
+  }
+  const fixtureAt = (id) => ((lab.layout && lab.layout.fixtures) || []).find((f) => f.id === id) || null;
   function takeNewFurniture(kind) {
     release();
     held = { type: 'furniture', kind, rot: facingRot(), turns: 0, facing: true };
@@ -231,7 +249,7 @@ export function initLabBuild(app) {
   /** F sur ce que vise le viseur : reprendre un équipement ou un meuble, débrancher une prise. */
   function takeInstalled(target) {
     if (!target || busy) return;
-    if (['device', 'catalog', 'cable'].includes(target.kind) && refuseTooFar(target)) return;
+    if (['device', 'fixture', 'catalog', 'cable'].includes(target.kind) && refuseTooFar(target)) return;
     if (target.kind === 'device') {
       if (target.port && linkAt(target.id, target.port)) { unplug(target.id, target.port); return; }
       const def = deviceDef(target.id);
@@ -248,6 +266,9 @@ export function initLabBuild(app) {
       held = { type: 'furniture', kind: item.kind, id: item.id, rot: item.rot, turns: 0, facing: false };
       lab.pushFurniture(true);
       lab.hands.reach();
+    } else if (target.kind === 'fixture') {
+      const fixture = fixtureAt(target.id);
+      if (fixture) takeFixture(fixture.look, target.object, fixture.id); // il quitte sa baie
     } else if (target.kind === 'catalog') takeNewDevice(target.type, target.model, target.object);
     else if (target.kind === 'cable') takeCable(target.cable);
   }
@@ -306,6 +327,13 @@ export function initLabBuild(app) {
   /** Installe l'équipement porté (après l'animation de pose). */
   function installDevice(def, isNew, furniture, slot, initialName) {
     let name = initialName;
+    if (def.look && !def.type) {
+      // Accessoire passif : une place dans le plan de la salle, pas un équipement du réseau.
+      const done = apply((draft) => placeFixture(draft, def.look, furniture, slot, isNew ? null : def.id).draft);
+      if (done) { toast(t('build.installed', { name, where: whereText(furniture, slot) })); release({ restore: false }); }
+      else lab.holdDevice(def);
+      return;
+    }
     const done = apply((draft) => {
       if (!isNew) return mountDevice(draft, def.id, furniture, slot);
       const item = (draft.lab || lab.layout).furniture.find((f) => f.id === furniture) || lab.layout.furniture.find((f) => f.id === furniture);
@@ -313,7 +341,9 @@ export function initLabBuild(app) {
       // Le plan d'abord écrit : le nouvel équipement ne reçoit pas de meuble à lui (qui resterait vide).
       const planned = ensureLayout(draft);
       const added = B.addDevice(planned, def.type, { model: def.model, position: B.freePosition(planned, near) });
-      name = added.draft.devices.find((d) => d.id === added.id).name;
+      const made = added.draft.devices.find((d) => d.id === added.id);
+      if (def.look) made.look = def.look; // il garde l'apparence du matériel de marque (labLook.mjs)
+      name = def.look ? `${made.name} · ${lookName(def.look, lang())}` : made.name;
       return mountDevice(added.draft, added.id, furniture, slot);
     });
     if (done) { toast(t('build.installed', { name, where: whereText(furniture, slot) })); release({ restore: false }); }
@@ -384,7 +414,8 @@ export function initLabBuild(app) {
     if (!held) return;
     if (held.type === 'device' && !held.isNew) {
       const { id } = held.def;
-      if (apply((draft) => B.removeDevice(draft, id))) release({ restore: false });
+      const done = held.fixture ? apply((draft) => removeFixture(draft, id)) : apply((draft) => B.removeDevice(draft, id));
+      if (done) release({ restore: false });
       return;
     }
     if (held.type === 'furniture' && held.id) {
@@ -421,6 +452,7 @@ export function initLabBuild(app) {
       let target = aimed();
       // Viser un équipement déjà installé, c'est viser son meuble à cet endroit (installer à côté).
       if (target && target.kind === 'device' && target.point && layout.mounts[target.id]) target = { kind: 'furniture', id: layout.mounts[target.id].on, point: target.point };
+      if (target && target.kind === 'fixture' && target.point && fixtureAt(target.id)) target = { kind: 'furniture', id: fixtureAt(target.id).on, point: target.point };
       if (!target || target.kind !== 'furniture' || !target.point) { spot = null; lab.preview(null); return; }
       const all = held.isNew ? [...devices(), held.def] : devices();
       const slot = slotAt(layout, all, held.def, target.id, target.point);
@@ -438,7 +470,7 @@ export function initLabBuild(app) {
   // Un rechargement (geste réussi, annuler, autre scénario) reconstruit la salle : rien en main
   // ne doit pointer vers un équipement qui n'existe plus.
   sim.on(Topics.SCENARIO_LOADED, () => {
-    if (held && held.type === 'device' && !held.isNew && !deviceDef(held.def.id)) release({ restore: false });
+    if (held && held.type === 'device' && !held.isNew && !(held.fixture ? fixtureAt(held.def.id) : deviceDef(held.def.id))) release({ restore: false });
     if (held && held.type === 'device' && !held.isNew) lab.hideDevice(held.def.id, true);
   });
 
@@ -455,7 +487,8 @@ export function initLabBuild(app) {
       };
     }
     if (held.type === 'device') {
-      const what = held.isNew ? MODELS[held.def.model].name : `${held.def.name} (${MODELS[held.def.model] ? MODELS[held.def.model].name : held.def.type})`;
+      const what = held.fixture || held.def.look ? held.def.name
+        : held.isNew ? MODELS[held.def.model].name : `${held.def.name} (${MODELS[held.def.model] ? MODELS[held.def.model].name : held.def.type})`;
       let status = t(mountHintKey(held.def), { units: unitsOf(held.def) });
       if (spot) {
         status = slotText(spot);
@@ -520,7 +553,9 @@ export function initLabBuild(app) {
     get held() { return held; },
     get busy() { return busy; },
     /** Prend en main un nouvel équipement du catalogue de la simulation (apporté de l'aile des équipements). */
-    takeNew(type, model) { takeNewDevice(type, model); },
+    takeNew(type, model, look = null) { takeNewDevice(type, model, null, look); },
+    /** Prend en main un accessoire passif rapporté de l'aile des équipements (labLook.mjs). */
+    takeFixture(look) { takeFixture(look); },
     /** Prend en main un câble du catalogue de la simulation (apporté de l'aile des équipements). */
     takeCableInHand(cable) { takeCable(cable); },
     /** Prend en main un meuble neuf (apporté de la salle du mobilier) : sa silhouette suit le regard au sol. */

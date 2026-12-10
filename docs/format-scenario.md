@@ -71,6 +71,11 @@ JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `src/scenarios/
   depuis le bas), `0` sur un bureau, `0` ou `1` sur une table. Un équipement de baie va en baie, un PC sur un
   bureau, un boîtier de bureau en baie (sur une tablette) ou sur une table. Plan automatique : chaque switch, routeur,
   pare-feu ou serveur dans sa baie. Un équipement sans emplacement reçoit une place libre (ou un meuble).
+  Un équipement qui garde l'apparence d'un matériel de marque (`look`) va là où va ce matériel : en baie, sur une
+  table (boîtier de bureau, point d'accès), sur un bureau (tour, portable, téléphone) — voir `src/scripts/render/labLook.mjs`.
+- `fixtures` (facultatif) : accessoires passifs installés en baie, hors du réseau simulé (panneau de brassage, onduleur,
+  multiprise, passe-câbles, KVM de l'aile des équipements) : `{ "id": "a1", "look": "patch-panel-24", "on": "m3", "slot": 7 }`.
+  Ils occupent leurs U comme un équipement ; un accessoire dont le meuble n'existe plus est ignoré.
 
 ## Équipements (`devices`)
 
@@ -86,6 +91,7 @@ JavaScript : on écrit le fichier, puis on l'ajoute au catalogue `src/scenarios/
 | `routes` | routes statiques d'un routeur : `[{ network, prefix, via }]` |
 | `services` | applications d'un serveur : `udp.listen`, `tcp.listen`, `dns.records`, `dhcp`, `http.pages` |
 | `model` | modèle du catalogue (`src/scripts/sim/catalog.mjs`), ex. `sw-24g`, `pc-fe` ; sinon le modèle par défaut du type |
+| `look` | facultatif : matériel de marque de l'aile des équipements dont il garde l'apparence (ex. `cisco-isr4331`) ; la simulation fait tourner `model`, son équivalent |
 
 | `type: "firewall"` | pare-feu à états (laboratoire) : comme un routeur, plus des zones sur ses interfaces |
 | `vlans` | switch administrable : `{ "10": "ADMIN", "20": "ETUDIANTS" }` (le VLAN 1 existe toujours) |

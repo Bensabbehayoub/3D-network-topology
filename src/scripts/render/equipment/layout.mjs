@@ -15,7 +15,7 @@
 
 import { deviceLayout, JACK, SFP, LED_COLORS } from '../deviceLayout.mjs';
 import { MODELS } from '../../sim/catalog.mjs';
-import { LAB_SCALE, RACK_UNIT } from '../labLayout.mjs';
+import { LAB_SCALE, RACK_UNIT } from '../labUnits.mjs'; // (pas labLayout.mjs : il lit lui-même ces fiches, voir labLook.mjs)
 import { EQUIPMENT, CATEGORIES, TRANSCEIVERS, equipmentOf } from './catalog.mjs';
 
 export { LED_COLORS };

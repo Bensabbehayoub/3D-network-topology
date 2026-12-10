@@ -14,7 +14,8 @@
 
 import { Topics } from '../sim/events.mjs';
 import { MODELS, CABLES, cableSummary, modelOf, systemOf } from '../sim/catalog.mjs';
-import { equipmentOf, labModelOf, simCableOf, CABLE_REELS } from '../render/equipment/catalog.mjs';
+import { equipmentOf, simCableOf, CABLE_REELS } from '../render/equipment/catalog.mjs';
+import { labEquivalentOf, isFixture, lookName } from '../render/labLook.mjs';
 import { ROOMS } from '../render/equipment/rooms.mjs';
 import { FURNITURE } from '../render/labLayout.mjs';
 import * as B from '../sim/builder.mjs';
@@ -66,7 +67,11 @@ registerStrings({
     'lab.roomPickTitle': 'Aller directement dans une salle de l\'aile des équipements',
     'lab.annexExitHint': 'Clic : revenir dans le laboratoire',
     'lab.equipmentTake': 'Clic ou F : le prendre en main',
-    'lab.equipmentAdd': 'E : l\'emporter dans le labo (modèle de la simulation)',
+    'lab.equipmentAdd': 'E : l\'emporter dans le labo pour l\'y installer et le relier',
+    'lab.fixtureAdd': 'E : l\'emporter dans le labo pour l\'installer dans une baie (accessoire passif)',
+    'lab.fixtureNote': 'Accessoire passif : il occupe ses U dans la baie, hors du réseau simulé.',
+    'lab.fixtureHint': 'F : le reprendre (Suppr ensuite : le retirer de la salle)',
+    'lab.fixtureCarried': '{name} dans vos mains : installez-le dans une baie du labo (accessoire passif, hors du réseau simulé).',
     'lab.equipmentHeld': 'En main : {name}',
     'lab.equipmentPut': 'Clic ou F : le poser ici',
     'lab.equipmentNoPut': 'Ça ne tient pas ici (U pris, trop profond, ou passage bloqué)',
@@ -74,7 +79,7 @@ registerStrings({
     'lab.notice.fixed': 'Fixé au plafond : on ne peut pas le prendre.',
     'lab.notice.full': 'Impossible à prendre : retirez d\'abord ce qu\'il porte.',
     'lab.notice.nofit': 'Ça ne tient pas ici : U déjà pris, trop profond ou passage bloqué.',
-    'lab.equipmentCarried': '{name} dans vos mains : installez-le sur une baie ou un bureau du labo, puis reliez-le (onglet Construire).',
+    'lab.equipmentCarried': '{name} dans vos mains : installez-le dans le labo (baie, table ou bureau selon le matériel), puis reliez-le.',
     'lab.equipment': 'Équipement',
     'lab.equipmentRack': '{rack} · U{u}',
     'lab.equipmentWhere': 'Emplacement : {where}',
@@ -120,7 +125,11 @@ registerStrings({
     'lab.roomPickTitle': 'Go straight to a room of the equipment wing',
     'lab.annexExitHint': 'Click: go back to the laboratory',
     'lab.equipmentTake': 'Click or F: pick it up',
-    'lab.equipmentAdd': 'E: take it to the lab (simulator model)',
+    'lab.equipmentAdd': 'E: take it to the lab to install and connect it',
+    'lab.fixtureAdd': 'E: take it to the lab to install it in a rack (passive accessory)',
+    'lab.fixtureNote': 'Passive accessory: it takes its U in the rack, outside the simulated network.',
+    'lab.fixtureHint': 'F: take it back (then Del: remove it from the room)',
+    'lab.fixtureCarried': '{name} in your hands: install it in a lab rack (passive accessory, outside the simulated network).',
     'lab.equipmentHeld': 'Holding: {name}',
     'lab.equipmentPut': 'Click or F: put it here',
     'lab.equipmentNoPut': 'It does not fit here (U taken, too deep, or aisle blocked)',
@@ -128,7 +137,7 @@ registerStrings({
     'lab.notice.fixed': 'Fixed to the ceiling: it cannot be picked up.',
     'lab.notice.full': 'Cannot pick it up: remove what it carries first.',
     'lab.notice.nofit': 'It does not fit here: U already taken, too deep or aisle blocked.',
-    'lab.equipmentCarried': '{name} in your hands: install it on a rack or desk in the lab, then connect it (Build tab).',
+    'lab.equipmentCarried': '{name} in your hands: install it in the lab (rack, bench or desk depending on the hardware), then connect it.',
     'lab.equipment': 'Equipment',
     'lab.equipmentRack': '{rack} · U{u}',
     'lab.equipmentWhere': 'Location: {where}',
@@ -144,6 +153,9 @@ export function initLabHud(app) {
   if (!lab || !sceneBox) return null;
   const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   let welcomed = false;
+  const lang = () => (document.documentElement.lang === 'en' ? 'en' : 'fr');
+  /** Un matériel de l'aile s'emporte dans le labo s'il y a un équivalent, ou s'il s'installe en baie (accessoire). */
+  const carriable = (id) => { try { return !!labEquivalentOf(id) || isFixture(id); } catch { return false; } };
 
   // ----------------------------------------------------------- éléments
   const crosshair = el('div', { class: 'lab-crosshair', 'aria-hidden': 'true' });
@@ -218,6 +230,13 @@ export function initLabHud(app) {
       title = localize(FURNITURE[target.furniture].name);
       lines = [localize(FURNITURE[target.furniture].description)];
       hint = t('lab.labFurniture');
+    } else if (target.kind === 'fixture') {
+      // Accessoire passif installé en baie (labLook.mjs) : il occupe ses U, hors du réseau simulé.
+      const fixture = ((lab.layout && lab.layout.fixtures) || []).find((f) => f.id === target.id);
+      const spec = fixture ? equipmentOf(fixture.look) : null;
+      title = spec ? localize(spec.name) : target.id;
+      lines = [spec ? localize(spec.description) : '', t('lab.fixtureNote')];
+      hint = t('lab.fixtureHint');
     } else if (target.kind === 'furniture') {
       title = localize(FURNITURE[target.furniture].name);
       lines = [];
@@ -235,7 +254,7 @@ export function initLabHud(app) {
       title = spec ? localize(spec.name) : target.id;
       lines = [spec ? localize(spec.description) : '', target.u ? t('lab.equipmentRack', { rack: target.rack, u: target.u }) : t('lab.equipmentWhere', { where: target.where })];
       hint = t('lab.equipmentTake');
-      if (spec && labModelOf(target.id) && MODELS[labModelOf(target.id)]) lines.push(t('lab.equipmentAdd'));
+      if (spec && carriable(target.id)) lines.push(t(isFixture(target.id) ? 'lab.fixtureAdd' : 'lab.equipmentAdd'));
     } else if (target.kind === 'reel') {
       const reel = CABLE_REELS[target.id];
       title = reel ? localize(reel.name) : target.id;
@@ -307,9 +326,9 @@ export function initLabHud(app) {
       return;
     }
     if (target.kind === 'equipment') {
-      // E : l'emporter dans le labo (modèle de la simulation) ; il arrive dans les mains de Steve.
+      // E : l'emporter dans le labo, où il garde son apparence (labLook.mjs) ; il arrive dans les mains de Steve.
       const spec = equipmentOf(target.id);
-      if (what === 'console' && spec && labModelOf(target.id) && MODELS[labModelOf(target.id)]) lab.carryToLab(target);
+      if (what === 'console' && spec && carriable(target.id)) lab.carryToLab(target);
       return;
     }
     if (target.kind !== 'device') return;
@@ -437,9 +456,13 @@ export function initLabHud(app) {
     } else if (carried.cable) {
       if (build) build.takeCableInHand(carried.cable);
       toast(t('lab.cableChosen', { cable: CABLES[carried.cable].name }));
+    } else if (carried.fixture) {
+      if (build) build.takeFixture(carried.fixture);
+      toast(t('lab.fixtureCarried', { name: lookName(carried.fixture, lang()) }));
     } else {
-      if (build) build.takeNew(MODELS[carried.ref].type, carried.ref);
-      toast(t('lab.equipmentCarried', { name: MODELS[carried.ref].name }));
+      // Matériel de marque : il garde son apparence, la simulation fait tourner son équivalent (labLook.mjs).
+      if (build) build.takeNew(MODELS[carried.ref].type, carried.ref, carried.look || null);
+      toast(t('lab.equipmentCarried', { name: carried.look ? `${lookName(carried.look, lang())} (${MODELS[carried.ref].name})` : MODELS[carried.ref].name }));
     }
   });
   // « Appliquer » sur la table à dessin du labo.

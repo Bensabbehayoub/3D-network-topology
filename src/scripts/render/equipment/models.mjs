@@ -309,11 +309,21 @@ function addEars(group, layout, material = EQ.rackMetalDark()) {
     const x = side * (width / 2 - ear / 2);
     group.add(block(material, [ear, height, 0.012], [x, height / 2, depth / 2 - 0.004]));
     const screws = height > 0.3 ? [0.2, 0.5, 0.8] : [0.28, 0.72];
-    for (const y of screws) {
-      const screw = new THREE.Mesh(GEO.screw(), EQ.brushedAluminium());
+    screws.forEach((y, i) => {
+      // Vis cruciforme. Celles du haut et du bas tiennent l'équipement dans la baie : Steve les serre en
+      // l'installant dans le labo (labHands.mjs, `userData.screw`).
+      const screw = new THREE.Group();
+      screw.add(new THREE.Mesh(GEO.screw(), EQ.brushedAluminium()));
+      for (const turn of [0, Math.PI / 2]) {
+        const slot = new THREE.Mesh(GEO.screwSlot(), DEVICE_MATERIALS.jack());
+        slot.position.z = 0.0042;
+        slot.rotation.z = turn;
+        screw.add(slot);
+      }
       screw.position.set(x, height * y, depth / 2 + 0.004);
+      if (i === 0 || i === screws.length - 1) screw.userData.screw = true;
       group.add(screw);
-    }
+    });
   }
 }
 
@@ -757,7 +767,7 @@ const FAMILY_BUILDERS = {
  * Objet 3D d'un équipement du catalogue (render/equipment/catalog.mjs), en unités de la scène.
  * Les modèles de la simulation (`ref`) sont construits par deviceModels.mjs puis étirés à 19 pouces.
  * @param {string} id
- * @param {{ height?: number }} [options]
+ * @param {{ height?: number, looseScrews?: boolean }} [options]  looseScrews : vis des oreilles gardées à part
  * @returns {THREE.Group}  userData : equipment, layout, leds
  */
 export function buildEquipment(id, options = {}) {
@@ -766,7 +776,7 @@ export function buildEquipment(id, options = {}) {
   let root;
   if (spec.ref) {
     const model = MODELS[spec.ref];
-    const def = { type: model.type, model: spec.ref, interfaces: spec.interfaces };
+    const def = { type: model.type, model: spec.ref, interfaces: spec.interfaces, looseScrews: !!options.looseScrews };
     const device = buildDeviceModel(def);
     root = new THREE.Group();
     root.add(device);
@@ -784,6 +794,8 @@ export function buildEquipment(id, options = {}) {
     let leds = built.leds ?? null;
     if (!built.group) leds = addLedsOf(root, layout);
     root.userData.leds = leds;
+    // Tenu en main pour être installé (lookModel.mjs) : les vis des oreilles restent à part, Steve les serre.
+    if (options.looseScrews) root.traverse((child) => { if (child.userData.screw) child.userData.keep = true; });
     mergeStatic(root);
   }
   root.userData.equipment = id;
