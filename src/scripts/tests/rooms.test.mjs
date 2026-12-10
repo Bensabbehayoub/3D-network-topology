@@ -157,7 +157,7 @@ test('aile : où marcher — couloir, salles, et un seuil par passage', () => {
   wing.dispose();
 });
 
-test('aile : prendre un routeur, le reposer ; le rapporter au labo rend le modèle de la simulation', () => {
+test('aile : prendre un routeur, le reposer ; le rapporter au labo rend son équivalent dans la simulation et son apparence', () => {
   const { wing, calls } = makeWing();
   wing.update(insideOf(wing, 'routers'));
   const before = wing.plans.routers;
@@ -169,7 +169,7 @@ test('aile : prendre un routeur, le reposer ; le rapporter au labo rend le modè
   assert.equal(wing.plans.routers, before, 'remis à sa place');
   assert.equal(wing.held, null);
   assert.equal(wing.take(hit), true);
-  assert.deepEqual(wing.takeForLab(), { ref: 'rt-4g' });
+  assert.deepEqual(wing.takeForLab(), { ref: 'rt-4g', look: 'cisco-isr4331' }, 'son équivalent, et son apparence (labLook.mjs)');
   assert.equal(wing.held, null);
   assert.ok(calls.some(([what, on]) => what === 'held' && on));
   wing.dispose();

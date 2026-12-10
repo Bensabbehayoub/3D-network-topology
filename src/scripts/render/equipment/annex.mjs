@@ -6,6 +6,10 @@
 //     (U pris, trop profond, passage bloqué…) n'est jamais construit : le geste est refusé.
 //   - L'objet pris est tenu dans les mains de Steve (labHands.mjs). Il le suit d'une salle à l'autre : on peut le poser
 //     dans une autre salle ; `putBack` le remet où il était. Un exemplaire pris en vitrine ne vide pas la vitrine.
+//   - Les GESTES sont ceux du labo : les mains vont chercher l'équipement là où il est (baie, sol, vitrine), le saisissent
+//     et le rapportent (labHands.mjs, setHeld avec `from`) ; pour le poser dans une baie, Steve l'aligne devant les
+//     rails, le pousse jusqu'à la butée et serre ses quatre vis ; au sol, il le descend à sa place (dropTo). La salle,
+//     dont tout ce qui est fixe est fusionné, n'est reconstruite qu'une fois le geste fini (on n'y masque pas un objet).
 //   - En revenant au labo, `takeForLab` rend ce qui a un équivalent dans la simulation : un modèle (`ref`), un câble
 //     (`cable`) ou un meuble de la salle du mobilier (`furniture`), que le labo met en main comme ceux de ses étagères.
 //   - Les salles sont construites à la demande (en arrière-plan, puis dès qu'on en approche) ; seules celles qu'on peut
@@ -19,13 +23,32 @@ import { LAB_SCALE } from '../labLayout.mjs';
 import { createEquipmentRoom } from './room.mjs';
 import { createCorridor } from './corridor.mjs';
 import { buildEquipment } from './models.mjs';
-import { labModelOf, simCableOf, CABLE_REELS } from './catalog.mjs';
+import { simCableOf, CABLE_REELS } from './catalog.mjs';
+import { labEquivalentOf, isFixture } from '../labLook.mjs';
 import { cablePlug } from '../links.mjs';
 import { cableColor } from '../cableRoute.mjs';
-import { takeFromPlan, placeInPlan, uAt } from './rackPlan.mjs';
+import { takeFromPlan, placeInPlan, uAt, slotPose } from './rackPlan.mjs';
+import { equipmentLayout } from './layout.mjs';
 import { ROOMS, ROOM_BY_ID, ROOM_PLANS, roomOffset, roomCenterZ, roomRect, corridorRect, locate } from './rooms.mjs';
 import { DOOR_OPENING } from '../wallOpening.mjs';
 import { withVisibility } from '../surveillance/renderScope.mjs';
+
+/** Pose (Matrix4, monde) du support d'un équipement : bas de l'équipement au centre, à l'échelle de la salle. */
+function holderMatrix(parent, ...steps) {
+  const matrix = parent.matrixWorld.clone();
+  for (const step of steps) matrix.multiply(step);
+  return matrix;
+}
+const placeAt = (x, y, z, rotDeg = 0, scale = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+  new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (rotDeg * Math.PI) / 180), new THREE.Vector3(scale, scale, scale));
+
+/** Pose d'après le volume visé (vitrine, étagère) : son centre au sol de la boîte, tourné comme elle. */
+function boxMatrix(box) {
+  box.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(box);
+  const center = bounds.getCenter(new THREE.Vector3());
+  return new THREE.Matrix4().compose(new THREE.Vector3(center.x, bounds.min.y, center.z), box.getWorldQuaternion(new THREE.Quaternion()), new THREE.Vector3(LAB_SCALE, LAB_SCALE, LAB_SCALE));
+}
 
 /** Donnée de visée (`userData.kind`) portée par un objet ou l'un de ses parents. */
 function dataOf(hit) {
@@ -149,14 +172,65 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
 
   // ------------------------------------------------------------------ ce que Steve tient
 
-  function hold(id) {
-    const model = buildEquipment(id);
+  /** Met l'équipement `id` dans les mains ; `from` (Matrix4, monde) : là où il était (les mains vont l'y chercher). */
+  function hold(id, from = null) {
+    const model = buildEquipment(id, { looseScrews: true }); // ses vis se serrent quand on le pose en baie
     const holder = new THREE.Group();
     holder.scale.setScalar(LAB_SCALE);
     holder.add(model);
     holder.traverse((child) => { child.raycast = () => {}; });
-    hands.setHeld(holder, { from: null });
+    hands.setHeld(holder, { from });
     hands.reach();
+  }
+
+  /**
+   * Pose (Matrix4, monde) de l'équipement `id` dans la salle `roomId` d'après le plan `plan` : en baie au U `u`, ou au
+   * sol en (x, z). null si la salle n'est pas construite ou s'il n'y est pas.
+   */
+  function poseIn(roomId, plan, id, spot) {
+    const made = built[roomId];
+    if (!made || !plan || !spot) return null;
+    made.group.updateMatrixWorld(true);
+    if (spot.kind === 'rack') {
+      const rack = plan.racks.find((r) => r.id === spot.rack);
+      const item = rack && rack.items.find((i) => i.id === id && i.u === spot.u);
+      if (!item) return null;
+      const pose = slotPose(id, item.u);
+      return holderMatrix(made.group, placeAt(rack.x, 0, rack.z, rack.rot || 0), placeAt(0, pose.y, pose.z, 0, LAB_SCALE));
+    }
+    if (spot.kind === 'floor') {
+      const item = plan.floor.find((i) => i.id === id && i.x === spot.x && i.z === spot.z);
+      return item ? holderMatrix(made.group, placeAt(item.x, 0, item.z, item.rot || 0), placeAt(0, 0, 0, 0, LAB_SCALE)) : null;
+    }
+    return null;
+  }
+
+  /** Où `id` est arrivé dans `next` (et pas dans `before`) : { kind: 'rack', rack, u } ou { kind: 'floor', x, z }. */
+  function arrivedIn(before, next, id) {
+    for (const rack of next.racks) {
+      const old = before.racks.find((r) => r.id === rack.id);
+      const item = rack.items.find((i) => i.id === id && !(old && old.items.some((o) => o.id === id && o.u === i.u)));
+      if (item) return { kind: 'rack', rack: rack.id, u: item.u };
+    }
+    const floor = next.floor.find((i) => i.id === id && !before.floor.some((o) => o.id === id && o.x === i.x && o.z === i.z));
+    return floor ? { kind: 'floor', x: floor.x, z: floor.z } : null;
+  }
+
+  /**
+   * Les mains posent l'objet tenu à `to` (Matrix4) : en baie, il arrive par l'avant, glisse jusqu'à la butée et Steve le
+   * visse ; puis `after` (reconstruire la salle). Sans pose connue, tout de suite.
+   */
+  function dropHeldTo(to, rack, after) {
+    if (!to || !hands.heldObject) { hands.setHeld(null); after(); return; }
+    let approach = null;
+    if (rack) {
+      const turn = new THREE.Quaternion();
+      to.decompose(new THREE.Vector3(), turn, new THREE.Vector3());
+      const front = new THREE.Vector3(0, 0, 1).applyQuaternion(turn).setY(0).normalize();
+      const depth = new THREE.Box3().setFromObject(hands.heldObject).getSize(new THREE.Vector3()).dot(new THREE.Vector3(Math.abs(front.x), 0, Math.abs(front.z)));
+      approach = front.multiplyScalar(depth + 0.06).toArray();
+    }
+    hands.dropTo(to, { approach, screw: rack }).then(after);
   }
 
   function holdReel(id) {
@@ -303,8 +377,11 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       if (!plan) return false;
       const taken = takeFromPlan(plan, hit);
       if (!taken) { notify('full', { id: hit.id }); return false; }
-      held = { id: taken.id, room: hit.room, from: plan };
-      hold(taken.id);
+      // Là où il est : d'après le plan (baie, sol), sinon d'après le volume visé (vitrine, étagère).
+      const spot = hit.u ? { kind: 'rack', rack: hit.where, u: hit.u } : hit.where === 'floor' ? { kind: 'floor', x: hit.x, z: hit.z } : null;
+      const at = poseIn(hit.room, plan, taken.id, spot) || (hit.box ? boxMatrix(hit.box) : null);
+      held = { id: taken.id, room: hit.room, from: plan, at, spot };
+      hold(taken.id, at);
       if (!taken.copy) rebuild(hit.room, taken.plan);
       return true;
     },
@@ -312,7 +389,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     /**
      * Steve revient au labo avec ce qu'il tient. Ce qui existe dans la simulation lui est rendu pour que le labo le mette en
      * main ; le reste reste dans ses mains, pour être reposé dans l'aile.
-     * @returns {{ ref: string }|{ cable: string }|{ furniture: string }|null}
+     * @returns {{ ref: string, look: string }|{ fixture: string }|{ cable: string }|{ furniture: string }|null}
      */
     takeForLab() {
       if (!held) return null;
@@ -323,10 +400,13 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
         release();
         return { cable };
       }
-      const ref = labModelOf(held.id);
-      if (!ref) return null;
-      release();
-      return { ref };
+      // Il garde son apparence dans le labo (`look`), qui y fait tourner son équivalent de la simulation (labLook.mjs) ;
+      // un accessoire passif (panneau de brassage, onduleur…) s'y installe en baie, hors du réseau simulé.
+      const look = held.id;
+      const ref = labEquivalentOf(look);
+      if (ref) { release(); return { ref, look }; }
+      if (isFixture(look)) { release(); return { fixture: look }; }
+      return null;
     },
 
     /** Pose l'équipement tenu à `spot` ({ kind: 'rack', rack, u } ou { kind: 'floor', x, z }) dans la salle `room`. */
@@ -336,17 +416,29 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       const plan = plans[room];
       const next = plan && placeInPlan(plan, held.id, spot);
       if (!next) { notify('nofit', { id: held.id }); return false; }
-      release();
-      rebuild(room, next);
+      const { id } = held;
+      held = null;
+      plans[room] = next; // le plan change tout de suite ; la salle se reconstruit à la fin du geste
+      const arrived = arrivedIn(plan, next, id);
+      dropHeldTo(poseIn(room, next, id, arrived), arrived && arrived.kind === 'rack', () => { if (plans[room] === next) rebuild(room, next); });
       return true;
     },
 
     /** Remet l'objet tenu à l'endroit où il a été pris (une bobine retourne sur son étagère, un meuble dans sa salle). */
     putBack() {
       if (!held) return;
-      const { room, from } = held;
-      release();
-      if (from && plans[room] !== from) rebuild(room, from);
+      if (held.reel || held.furniture || !held.at) {
+        const { room, from } = held;
+        release();
+        if (from && plans[room] !== from) rebuild(room, from);
+        return;
+      }
+      // Il retourne à sa place, par le même geste qu'une pose (en baie : rails, butée, vis).
+      const { room, from, at, spot } = held;
+      held = null;
+      const back = from && plans[room] !== from;
+      if (back) plans[room] = from;
+      dropHeldTo(at, !!(spot && spot.kind === 'rack'), () => { if (back && plans[room] === from) rebuild(room, from); });
     },
 
     /**
@@ -386,7 +478,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       const point = local(entry);
       if (data.kind === 'reel') return { kind: 'reel', id: data.id, room, where: data.where, point, distance: hit.distance };
       if (data.kind === 'labFurniture') return { kind: 'labFurniture', furniture: data.furniture, room, point, distance: hit.distance };
-      if (data.kind === 'equipment') return { kind: 'equipment', id: data.id, room, where: data.where, rack: data.rack, u: data.u, x: data.x, z: data.z, point, distance: hit.distance };
+      if (data.kind === 'equipment') return { kind: 'equipment', id: data.id, room, where: data.where, rack: data.rack, u: data.u, x: data.x, z: data.z, point, distance: hit.distance, box: hit.object };
       return null;
     },
 

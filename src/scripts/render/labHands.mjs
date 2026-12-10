@@ -550,14 +550,46 @@ export function createHands(camera, scene) {
     object.traverse((child) => {
       if (!child.isMesh || !child.geometry) return;
       if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
-      const box = child.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toLocal, child.matrixWorld));
+      const matrix = new THREE.Matrix4().multiplyMatrices(toLocal, child.matrixWorld);
+      const box = child.geometry.boundingBox.clone().applyMatrix4(matrix);
       whole.union(box);
-      parts.push(box);
+      parts.push({ box, mesh: child, matrix });
     });
     const volume = (b) => { const v = b.getSize(new THREE.Vector3()); return v.x * v.y * v.z; };
-    const biggest = Math.max(0, ...parts.map(volume));
+    const biggest = Math.max(0, ...parts.map((part) => volume(part.box)));
     const plain = (b) => ({ center: b.getCenter(new THREE.Vector3()), size: b.getSize(new THREE.Vector3()) });
-    object.userData.grip = { ...plain(whole), parts: parts.filter((b) => volume(b) >= biggest * 0.12).map(plain) };
+    object.userData.grip = { ...plain(whole), parts: parts.filter((part) => volume(part.box) >= biggest * 0.12).map((part) => ({ ...plain(part.box), edges: edgesOf(part) })) };
+  }
+
+  /**
+   * À quelle hauteur une pièce atteint réellement chacun de ses côtés (x+, x-, z+, z-) : le milieu et l'étendue en
+   * hauteur de ses sommets les plus au bord. Un écran et son pied ne forment qu'une pièce, dont la boîte descend
+   * jusqu'au socle ; mais son bord gauche, c'est la dalle, en haut : la main s'y pose, pas à côté du pied.
+   */
+  function edgesOf({ box, mesh, matrix }) {
+    const position = !mesh.isInstancedMesh && mesh.geometry.attributes.position;
+    if (!position) return null;
+    const v = new THREE.Vector3();
+    const size = box.getSize(new THREE.Vector3());
+    const edges = {};
+    for (const [key, axis] of [['x', 'x'], ['z', 'z']]) {
+      for (const sign of [1, -1]) {
+        const band = size[axis] * 0.03; // les sommets les plus au bord seulement
+        const limit = sign > 0 ? box.max[axis] - band : box.min[axis] + band;
+        const across = axis === 'x' ? 'z' : 'x'; // l'épaisseur du bord : sa profondeur, vue de Steve
+        let low = Infinity; let high = -Infinity; let near = Infinity; let far = -Infinity;
+        for (let i = 0; i < position.count; i += 1) {
+          v.fromBufferAttribute(position, i).applyMatrix4(matrix);
+          if (sign > 0 ? v[axis] < limit : v[axis] > limit) continue;
+          if (v.y < low) low = v.y;
+          if (v.y > high) high = v.y;
+          if (v[across] < near) near = v[across];
+          if (v[across] > far) far = v[across];
+        }
+        if (low <= high) edges[`${key}${sign > 0 ? '+' : '-'}`] = { mid: (low + high) / 2, span: high - low, thin: far - near < size[across] * 0.2, depthMid: (near + far) / 2 };
+      }
+    }
+    return edges;
   }
 
   /**
@@ -589,11 +621,19 @@ export function createHands(camera, scene) {
     // Comme on prend un carton ou un appareil par les côtés : la paume à plat contre le flanc, les
     // doigts vers l'avant et vers le bas, leur bout replié sous l'arête du dessous. Un objet plat
     // (1U) se tient presque par en dessous ; un objet haut, plus bas que son milieu.
-    const fingers = forward.clone().multiplyScalar(0.62).addScaledVector(ay, -0.78).normalize();
+    // Un bord mince (la dalle d'un écran) : la paume contre la tranche, les doigts passent derrière.
+    const edgeThin = piece.edges && piece.edges[`${key}${sign > 0 ? '+' : '-'}`] && piece.edges[`${key}${sign > 0 ? '+' : '-'}`].thin;
+    const fingers = forward.clone().multiplyScalar(edgeThin ? 0.92 : 0.62).addScaledVector(ay, edgeThin ? -0.38 : -0.78).normalize();
+    // Une pièce qui n'atteint ce côté que sur une partie de sa hauteur (l'écran sur son pied) : la main se pose là où
+    // elle l'atteint (le bord de la dalle) ; sinon, un peu sous le milieu, comme on porte un boîtier.
+    const edge = piece.edges && piece.edges[`${key}${sign > 0 ? '+' : '-'}`];
+    const lift = edge && edge.span < piece.size.y * 0.7 ? (edge.mid - piece.center.y) * k : -Math.min(half.y - 0.01, 0.07);
     const knuckle = center.clone()
       .addScaledVector(outward, width + 0.016)
-      .addScaledVector(ay, -Math.min(half.y - 0.01, 0.07))
-      .addScaledVector(forward, -depth * 0.2);
+      .addScaledVector(ay, lift);
+    // Bord mince : la main est à la profondeur de la dalle (pas au milieu de tout l'ensemble), sinon un peu vers Steve.
+    if (edgeThin) knuckle.addScaledVector(across ? az : ax, (edge.depthMid - piece.center[across ? 'z' : 'x']) * k);
+    else knuckle.addScaledVector(forward, -depth * 0.2);
     const p = knuckle.addScaledVector(fingers, -0.088);
     // Repère de la main : dos (+y) vers l'extérieur, doigts (-z) vers l'avant et le bas.
     const zAxis = fingers.clone().negate();

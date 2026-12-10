@@ -20,12 +20,12 @@
 
 import { deviceLayout } from './deviceLayout.mjs';
 
-/** Échelle de la topologie dans la salle : 1 unité de la scène = 50 cm (voir lab.mjs). */
-export const LAB_SCALE = 0.5;
+import { LAB_SCALE, RACK_UNIT } from './labUnits.mjs';
+import { lookOf, lookKinds, lookDims, lookUnits, lookOnTray } from './labLook.mjs';
+
+export { LAB_SCALE, RACK_UNIT };
 /** Hauteur des plateaux des bureaux et des tables (m). */
 export const DESK_TOP = 0.8;
-/** Hauteur d'un emplacement « U » de baie dans la salle (m) : un équipement 1U y fait 10 cm. */
-export const RACK_UNIT = 0.1;
 /** Salle vide : dimensions par défaut (m), porte au milieu du mur +z. */
 export const EMPTY_ROOM = Object.freeze({ minX: -6, maxX: 6, minZ: -4.5, maxZ: 4.5 });
 const MARGIN = 2.6; // espace entre les équipements et les murs (plan automatique)
@@ -59,7 +59,12 @@ const RACK_FRONT_INSET = 0.06;
 /** Profondeur (m) qu'un équipement peut avoir dans une baie de ce type (rails et place à l'arrière). */
 export const rackDepthOf = (spec) => spec.size[1] - RACK_REAR_SPACE;
 /** Profondeur réelle d'un équipement dans la salle (m). */
-export const depthOf = (def) => deviceLayout(def).depth * LAB_SCALE;
+export const depthOf = (def) => dimsOf(def).depth * LAB_SCALE;
+/**
+ * Dimensions d'un équipement (unités de la scène) : son modèle de la simulation, ou le matériel de marque dont il
+ * garde l'apparence (`look`, labLook.mjs). Un accessoire passif du plan (`lab.fixtures`) n'a que `look`.
+ */
+const dimsOf = (def) => (lookOf(def) ? lookDims(def.look) : deviceLayout(def));
 /** Profondeur réelle du plateau d'un bureau (le reste de `size` est la place du fauteuil). */
 const DESK_DEPTH = 0.75;
 
@@ -68,6 +73,7 @@ const DESK_DEPTH = 0.75;
  * forme « workstation » (PC) → bureau ; 1U/2U → baie ; boîtier de bureau → baie (sur une tablette) ou table.
  */
 export function mountKindsOf(def) {
+  if (lookOf(def)) return lookKinds(def.look); // matériel de marque : là où il va vraiment (labLook.mjs)
   const form = deviceLayout(def).form;
   if (form === 'workstation') return ['desk'];
   if (form === 'rack1u' || form === 'rack2u') return ['rack'];
@@ -79,10 +85,12 @@ export function mountKindOf(def) {
 }
 /** Boîtier de bureau : dans une baie, il est posé sur une tablette. */
 export function needsTray(def) {
+  if (lookOf(def)) return lookOnTray(def.look);
   return deviceLayout(def).form === 'desktop';
 }
 /** Nombre d'emplacements U occupés dans une baie. */
 export function unitsOf(def) {
+  if (lookOf(def)) return lookUnits(def.look);
   return Math.max(1, Math.round((deviceLayout(def).height * LAB_SCALE) / RACK_UNIT));
 }
 
@@ -147,10 +155,17 @@ export function canPlaceFurniture(layout, item, ignoreId = null) {
 
 // ------------------------------------------------------------------ emplacements
 
-/** Équipements installés sur un meuble : [{ deviceId, slot }]. */
+/**
+ * Ce qui est installé sur un meuble : [{ deviceId, slot }] pour les équipements du réseau, et
+ * [{ deviceId, slot, look }] pour les accessoires passifs (`lab.fixtures` : leur identifiant, a1, a2…).
+ */
 export function contentsOf(layout, furnitureId) {
-  return Object.entries(layout.mounts).filter(([, m]) => m.on === furnitureId).map(([deviceId, m]) => ({ deviceId, slot: m.slot }));
+  const devices = Object.entries(layout.mounts).filter(([, m]) => m.on === furnitureId).map(([deviceId, m]) => ({ deviceId, slot: m.slot }));
+  const fixtures = (layout.fixtures || []).filter((f) => f.on === furnitureId).map((f) => ({ deviceId: f.id, slot: f.slot, look: f.look }));
+  return [...devices, ...fixtures];
 }
+/** Définition de ce qui occupe une place (contentsOf) : l'équipement du réseau, ou { id, look } pour un accessoire. */
+export const occupantOf = (entry, devices) => (entry.look ? { id: entry.deviceId, look: entry.look } : devices.find((d) => d.id === entry.deviceId) || null);
 
 /**
  * Peut-on installer l'équipement `def` sur le meuble `furnitureId`, à l'emplacement `slot`
@@ -170,7 +185,7 @@ export function canMount(layout, devices, def, furnitureId, slot) {
     if (!Number.isInteger(slot) || slot < 1 || slot + units - 1 > spec.units) return { ok: false, reason: 'range' };
     if (depthOf(def) > rackDepthOf(spec) + 1e-9) return { ok: false, reason: 'depth' };
     for (const other of others) {
-      const otherDef = devices.find((d) => d.id === other.deviceId);
+      const otherDef = occupantOf(other, devices);
       const otherUnits = otherDef ? unitsOf(otherDef) : 1;
       if (slot <= other.slot + otherUnits - 1 && other.slot <= slot + units - 1) return { ok: false, reason: 'taken' };
     }
@@ -211,11 +226,11 @@ export function slotAt(layout, devices, def, furnitureId, point) {
  * (point : centre du bas de l'équipement ; rot en degrés). null s'il n'est pas installé.
  */
 export function mountPose(layout, def) {
-  const mount = layout.mounts[def.id];
+  const mount = layout.mounts[def.id] || (layout.fixtures || []).find((f) => f.id === def.id);
   const item = mount && layout.furniture.find((f) => f.id === mount.on);
   if (!item) return null;
   const spec = FURNITURE[item.kind];
-  const dims = deviceLayout(def);
+  const dims = dimsOf(def);
   let local;
   if (spec.kind === 'rack') {
     // Façade de l'équipement au ras de la façade de la baie.
@@ -274,6 +289,9 @@ export function layoutOf(scenario) {
   const lab = scenario && scenario.lab;
   if (!lab || !Array.isArray(lab.furniture) || !lab.room) return autoLayout(scenario);
   const layout = { room: { ...lab.room }, furniture: lab.furniture.filter((f) => FURNITURE[f.kind]).map((f) => ({ ...f })), mounts: {} };
+  // Accessoires passifs (matériel de marque sans équivalent dans la simulation : labLook.mjs), sur un meuble qui existe.
+  const fixtures = (Array.isArray(lab.fixtures) ? lab.fixtures : []).filter((f) => f && typeof f.id === 'string' && lookOf(f) && layout.furniture.some((m) => m.id === f.on));
+  if (fixtures.length) layout.fixtures = fixtures.map((f) => ({ id: f.id, look: f.look, on: f.on, slot: f.slot }));
   const devices = (scenario && scenario.devices) || [];
   for (const def of devices) {
     const mount = lab.mounts && lab.mounts[def.id];
@@ -368,5 +386,42 @@ export function mountDevice(draft, deviceId, furnitureId, slot) {
     throw new LayoutError('Cet emplacement est déjà occupé.', 'This place is already taken.');
   }
   next.lab = { ...next.lab, mounts: { ...next.lab.mounts, [deviceId]: { on: furnitureId, slot } } };
+  return next;
+}
+
+// ------------------------------------------------------------------ accessoires passifs (lab.fixtures)
+
+/** Prochain identifiant libre d'accessoire : a1, a2… */
+function nextFixtureId(lab) {
+  const taken = new Set((lab.fixtures || []).map((f) => f.id));
+  let n = 1;
+  while (taken.has(`a${n}`)) n += 1;
+  return `a${n}`;
+}
+
+/**
+ * Installe un accessoire passif (`look` : sa fiche dans l'aile des équipements) sur un meuble, ou le déplace s'il a
+ * déjà un identifiant (`id`). Il occupe ses U comme un équipement, sans être un équipement du réseau.
+ * Retourne { draft, id }.
+ */
+export function placeFixture(draft, look, furnitureId, slot, id = null) {
+  const next = withLayout(draft);
+  const lab = next.lab;
+  const fixtureId = id || nextFixtureId(lab);
+  const check = canMount(lab, next.devices, { id: fixtureId, look }, furnitureId, slot);
+  if (!check.ok) {
+    if (check.reason === 'kind') throw new LayoutError('Cet accessoire s\'installe dans une baie.', 'This accessory goes in a rack.');
+    throw new LayoutError('Cet emplacement est déjà occupé.', 'This place is already taken.');
+  }
+  const fixtures = (lab.fixtures || []).filter((f) => f.id !== fixtureId);
+  next.lab = { ...lab, fixtures: [...fixtures, { id: fixtureId, look, on: furnitureId, slot }] };
+  return { draft: next, id: fixtureId };
+}
+
+/** Retire un accessoire passif du plan. */
+export function removeFixture(draft, id) {
+  const next = withLayout(draft);
+  if (!(next.lab.fixtures || []).some((f) => f.id === id)) throw new LayoutError('Accessoire introuvable.', 'Accessory not found.');
+  next.lab = { ...next.lab, fixtures: next.lab.fixtures.filter((f) => f.id !== id) };
   return next;
 }

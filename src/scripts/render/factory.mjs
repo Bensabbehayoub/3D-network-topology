@@ -1,5 +1,6 @@
 // Fabrique des équipements 3D (patron Factory) : à partir de l'objet JSON d'un équipement,
 // elle retourne le bon modèle.
+//   0. matériel de marque de l'aile des équipements (`look`) : son propre modèle (lookModel.mjs) ;
 //   1. modèle réaliste construit dans le code d'après la fiche du catalogue (deviceModels.mjs) ;
 //   2. à défaut, modèle GLB simplifié (src/assets/models/), chargé une fois puis cloné ;
 //   3. à défaut, forme simple de shapes.mjs.
@@ -7,6 +8,8 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.mjs';
 import { createShape } from './shapes.mjs';
 import { buildDeviceModel } from './deviceModels.mjs';
+import { buildLookModel } from './lookModel.mjs';
+import { lookOf } from './labLook.mjs';
 
 const MODEL_FILES = Object.freeze({
   host: 'pc.glb',
@@ -34,6 +37,10 @@ export function createDeviceFactory(baseUrl = new URL('../../assets/models/', im
 
   /** Objet 3D d'un équipement décrit en JSON ({ type, model?, … }). Géométries et matériaux sont partagés. */
   function create(def) {
+    // Matériel de marque de l'aile des équipements, installé dans le labo : il garde son apparence (labLook.mjs).
+    if (lookOf(def)) {
+      try { return buildLookModel(def); } catch (error) { console.warn(`[rendu] apparence « ${def.look} » indisponible : modèle de la simulation.`, error.message || error); }
+    }
     try {
       return buildDeviceModel(def);
     } catch (error) {

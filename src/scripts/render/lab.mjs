@@ -31,7 +31,8 @@ import {
   workstationDesk, rackCabinet, labTable, floorTexture, wallTexture, ceilingTexture, windowUnit, whiteboardFrame,
   extinguisher, exitSign, wallClock, wallOutlet, cableTrays, cableCoil,
 } from './labFurniture.mjs';
-import { FURNITURE, RACK_UNIT, DESK_TOP, layoutOf, mountPose, contentsOf, unitsOf, footprint, needsTray } from './labLayout.mjs';
+import { FURNITURE, RACK_UNIT, DESK_TOP, layoutOf, mountPose, contentsOf, unitsOf, footprint, needsTray, occupantOf } from './labLayout.mjs';
+import { buildLookModel } from './lookModel.mjs';
 import { createHands } from './labHands.mjs';
 import { cablePlug, isFibre } from './links.mjs';
 import { mergeStatic } from './mergeStatic.mjs';
@@ -113,7 +114,10 @@ export function createLab(render, sim) {
   const shelf = new THREE.Group();
   // Volumes invisibles des meubles (le viseur les touche) : les meubles eux-mêmes sont fusionnés.
   const furnitureHits = new THREE.Group();
-  room.add(furniture, shelf, furnitureHits);
+  // Accessoires passifs installés en baie (matériel de marque sans équivalent simulé : labLook.mjs, lab.fixtures).
+  const fixtures = new THREE.Group();
+  fixtures.name = 'accessoires';
+  room.add(furniture, shelf, furnitureHits, fixtures);
   // Aperçu de ce que l'on va poser (silhouette verte ou rouge), et les mains de Steve.
   const ghost = new THREE.Group();
   ghost.name = 'apercu';
@@ -231,15 +235,17 @@ export function createLab(render, sim) {
     mergedMeshes = [];
     clear(room);
     clear(furniture);
+    clear(fixtures);
     clear(shelf);
     clear(furnitureHits);
-    room.add(furniture, shelf, furnitureHits, ghost);
+    room.add(furniture, shelf, furnitureHits, fixtures, ghost);
     obstacles = [];
     const devices = (scenario && scenario.devices) || [];
     layout = layoutOf(scenario);
     bounds = { ...layout.room };
     // Chaque équipement sur son meuble (avant de tracer les chemins de câbles : ils suivent les prises).
     placeDevices(devices);
+    placeFixtures();
     const width = bounds.maxX - bounds.minX;
     const depth = bounds.maxZ - bounds.minZ;
     const cx = (bounds.minX + bounds.maxX) / 2;
@@ -509,9 +515,9 @@ export function createLab(render, sim) {
   function furnitureModel(item, devices) {
     const spec = FURNITURE[item.kind];
     if (spec.kind === 'rack') {
-      const occupied = contentsOf(layout, item.id).map(({ deviceId, slot }) => {
-        const def = devices.find((d) => d.id === deviceId);
-        return [slot, slot + (def ? unitsOf(def) : 1) - 1, !!(def && needsTray(def))];
+      const occupied = contentsOf(layout, item.id).map((entry) => {
+        const def = occupantOf(entry, devices); // un équipement, ou un accessoire passif
+        return [entry.slot, entry.slot + (def ? unitsOf(def) : 1) - 1, !!(def && needsTray(def))];
       });
       const number = layout.furniture.filter((f) => FURNITURE[f.kind].kind === 'rack').indexOf(item) + 1;
       return rackCabinet({ ...spec, unit: RACK_UNIT, occupied, name: number > 0 ? `BAIE ${number}` : 'BAIE' }).group;
@@ -525,6 +531,22 @@ export function createLab(render, sim) {
       return group;
     }
     return labTable({ width: spec.size[0], depth: spec.size[1], top: DESK_TOP }).group;
+  }
+
+  /** Les accessoires passifs du plan, à leur place dans leur baie (repère de la salle). */
+  function placeFixtures() {
+    for (const fixture of layout.fixtures || []) {
+      const pose = mountPose(layout, fixture);
+      if (!pose) continue;
+      let model;
+      try { model = buildLookModel({ look: fixture.look }); } catch { continue; }
+      model.scale.setScalar(LAB_SCALE);
+      model.position.set(...pose.point);
+      model.rotation.y = (pose.rot * Math.PI) / 180;
+      model.userData.kind = 'fixture'; // visé : F le reprend (labBuild.mjs)
+      model.userData.id = fixture.id;
+      fixtures.add(model);
+    }
   }
 
   /** Chaque équipement à sa place sur son meuble (repère de la topologie : salle → `world`). */
@@ -821,7 +843,7 @@ export function createLab(render, sim) {
   }
   /** Masque un équipement pendant qu'on le porte (il revient à la reconstruction suivante). */
   function hideDevice(id, hidden = true) {
-    const object = render.deviceObject && render.deviceObject(id);
+    const object = (render.deviceObject && render.deviceObject(id)) || fixtures.children.find((child) => child.userData.id === id);
     if (object) object.visible = !hidden;
   }
 
@@ -841,7 +863,7 @@ export function createLab(render, sim) {
   function aimRaw(origin, direction) {
     raycaster.set(origin, direction);
     raycaster.far = PACKET_REACH;
-    const roots = inAnnex ? (vr.on ? annex.vrRoots : annex.pickables) : (vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits, ...(render.surveillance ? [render.surveillance.station.root] : [])]);
+    const roots = inAnnex ? (vr.on ? annex.vrRoots : annex.pickables) : (vr.on ? [...render.pickables(), shelf, furnitureHits, room] : [...render.pickables(), shelf, furnitureHits, fixtures, ...(render.surveillance ? [render.surveillance.station.root] : [])]);
     const hits = raycaster.intersectObjects(roots, true);
     lastHits = hits;
     raycaster.far = REACH;
@@ -850,10 +872,11 @@ export function createLab(render, sim) {
     // rayon touche derrière la face du volume, passe avant lui (on vise l'équipement, ses prises).
     const firstFurniture = hits.find((hit) => hit.object.userData && hit.object.userData.kind === 'furniture');
     if (firstFurniture) {
-      const deviceOf = (hit) => { for (let o = hit.object; o; o = o.parent) if (o.userData && o.userData.kind === 'device') return o.userData.id; return null; };
+      const deviceOf = (hit) => { for (let o = hit.object; o; o = o.parent) if (o.userData && (o.userData.kind === 'device' || o.userData.kind === 'fixture')) return o.userData.id; return null; };
+      const onIt = (id) => (layout.mounts[id] || (layout.fixtures || []).find((f) => f.id === id) || {}).on === firstFurniture.object.userData.id;
       const device = hits.find((hit) => {
         const id = hit.distance <= REACH && deviceOf(hit);
-        return id && layout.mounts[id] && layout.mounts[id].on === firstFurniture.object.userData.id;
+        return id && onIt(id);
       });
       if (device && device.distance > firstFurniture.distance) { hits.splice(hits.indexOf(device), 1); hits.unshift(device); }
     }
@@ -865,6 +888,7 @@ export function createLab(render, sim) {
         const point = room.worldToLocal(hit.point.clone()).toArray();
         if (data && data.kind === 'surveillance') return { kind: 'surveillance', distance: hit.distance, point };
         if (data && data.kind === 'device') return { kind: 'device', id: data.id, distance: hit.distance, point, port: portAt(data.id, point), object };
+        if (data && data.kind === 'fixture') return { kind: 'fixture', id: data.id, distance: hit.distance, point, object };
         if (data && data.kind === 'furniture') return { kind: 'furniture', id: data.id, furniture: data.furniture, distance: hit.distance, point };
         if (data && data.kind === 'catalog') return { kind: 'catalog', type: data.type, model: data.model, distance: hit.distance, object };
         if (data && data.kind === 'cable') return { kind: 'cable', cable: data.cable, distance: hit.distance };
