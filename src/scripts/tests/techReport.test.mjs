@@ -11,7 +11,7 @@ const level = (facts, id) => techRows({ ...base, ...facts }).find((row) => row.i
 
 test('Technologies : PC ordinaire avec WebGPU, sans casque', () => {
   const rows = techRows(base);
-  assert.deepEqual(rows.map((row) => row.id), ['secure', 'render', 'gpu', 'quality', 'webxr', 'immersive', 'binding', 'vr', 'hands', 'haptics', 'offline', 'installed']);
+  assert.deepEqual(rows.map((row) => row.id), ['secure', 'render', 'gpu', 'quality', 'webxr', 'immersive', 'binding', 'vr', 'hands', 'haptics', 'immersiveAR', 'offline', 'installed']);
   assert.equal(level({}, 'render').level, 'ok');
   assert.deepEqual(level({}, 'render').value, { key: 'tech.v.webgpu', params: { revision: '187' } });
   assert.equal(level({}, 'immersive').level, 'na');
@@ -103,4 +103,17 @@ test('Technologies : un émulateur qui se fait passer pour un Quest n\'est pas u
   assert.equal(isRealHeadset({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142.0', platform: 'Windows' }), false);
   // Conséquence dans le panneau : la VR passe par le pont de l'émulateur, elle n'est plus annoncée impossible.
   assert.equal(level({ immersiveVR: true, headset: false }, 'vr').value.key, 'tech.v.vrBridge');
+});
+
+test('Technologies : réalité augmentée, session inline, manettes vues, inventaire WebXR', () => {
+  assert.deepEqual([level({ immersiveAR: true }, 'immersiveAR').level, level({ immersiveAR: true }, 'immersiveAR').value.key], ['ok', 'tech.v.arSupported']);
+  assert.equal(level({}, 'immersiveAR').tip, 'tech.tip.ar');
+  const inline = level({ inline: { ok: true, fov: Math.PI / 4, views: 1 } }, 'inline');
+  assert.deepEqual([inline.level, inline.value.params.fov], ['ok', '45']);
+  assert.equal(level({ inline: { ok: false, error: 'NotSupportedError' } }, 'inline').level, 'warn');
+  const ar = level({ arObserved: { blend: 'alpha-blend', overlay: 'screen', space: 'local-floor', features: ['anchors', 'hit-test'], hits: 2, anchors: 1, planes: 3 } }, 'arSession');
+  assert.match(ar.value.params.seen, /hit-test ×2, anchors ×1, planes ×3/);
+  assert.equal(ar.value.params.features, 'anchors, hit-test');
+  assert.match(level({ inputs: [{ handedness: 'right', profile: 'meta-quest-touch-plus', mode: 'tracked-pointer' }] }, 'inputs').value.params.text, /right: meta-quest-touch-plus \(tracked-pointer\)/);
+  assert.deepEqual(level({ xrInventory: { used: 40, total: 46 } }, 'xrApi').value.params, { used: '40', total: '46' });
 });

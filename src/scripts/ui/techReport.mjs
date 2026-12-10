@@ -100,6 +100,9 @@ export function techRows(f) {
     else row('handData', 'na', 'tech.v.handDataNone');
   }
 
+  // Le reste de la WebXR Device API (xr/webxrCatalog.mjs, xr/ar.mjs, xr/sessionExtras.mjs, xr/inlineCheck.mjs).
+  xrExtraRows(f, row);
+
   // Application installable et hors ligne.
   if (f.serviceWorker && f.cached) row('offline', 'ok', 'tech.v.offlineReady');
   else if (f.serviceWorker) row('offline', 'warn', 'tech.v.offlineSoon', undefined, 'tech.tip.reload');
@@ -127,4 +130,36 @@ export function valueText(item, translate) {
     params[name] = typeof value === 'string' && value.startsWith('tech.') ? translate(value) : value;
   }
   return translate(item.value.key, params);
+}
+
+/**
+ * Lignes de la réalité augmentée, de la session inline, des manettes vues et de l'inventaire WebXR.
+ *   f.immersiveAR : session immersive-ar possible ; f.inline : { ok, fov, views } (inlineCheck.mjs) ;
+ *   f.arObserved : ce qu'a fourni la dernière session AR (arFeatures.mjs, arCapabilities) ;
+ *   f.inputs : sources d'entrée vues pendant la dernière session (sessionExtras.mjs, describeInputs) ;
+ *   f.xrInventory : { used, total } (webxrCatalog.mjs, inventorySummary).
+ */
+export function xrExtraRows(f, row) {
+  if (f.xr) row('immersiveAR', f.immersiveAR ? 'ok' : 'na', f.immersiveAR ? 'tech.v.arSupported' : 'tech.v.arNone', undefined, f.immersiveAR ? null : 'tech.tip.ar');
+  if (f.xr && f.inline) {
+    if (f.inline.ok) row('inline', 'ok', 'tech.v.inline', { fov: String(Math.round(((f.inline.fov || 0) * 180) / Math.PI)) });
+    else row('inline', 'warn', 'tech.v.inlineRefused', { text: f.inline.error || '?' });
+  }
+  const ar = f.arObserved;
+  if (ar) {
+    const seen = [
+      ar.hits ? `hit-test ×${ar.hits}` : null, ar.anchors ? `anchors ×${ar.anchors}` : null, ar.persistent ? 'persistent anchor' : null,
+      ar.planes ? `planes ×${ar.planes}` : null, ar.meshes ? `meshes ×${ar.meshes}` : null, ar.light ? 'light estimate' : null,
+      ar.depthRead ? 'depth' : null, ar.image ? 'image tracking' : null,
+    ].filter(Boolean);
+    row('arSession', 'ok', 'tech.v.arSession', {
+      blend: ar.blend || '?', overlay: ar.overlay || '—', space: ar.space || '?',
+      features: ar.features && ar.features.length ? ar.features.join(', ') : 'tech.v.featuresUnknown',
+      seen: seen.length ? seen.join(', ') : '—',
+    });
+  }
+  if (f.inputs && f.inputs.length) {
+    row('inputs', 'ok', 'tech.v.raw', { text: f.inputs.map((item) => `${item.handedness}: ${item.profile || '?'} (${item.mode})`).join(' · ') });
+  }
+  if (f.xrInventory) row('xrApi', 'ok', 'tech.v.xrApi', { used: String(f.xrInventory.used), total: String(f.xrInventory.total) });
 }

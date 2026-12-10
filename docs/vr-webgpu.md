@@ -40,10 +40,10 @@ démonstration sur un vrai casque, vérifier d'abord que son navigateur propose 
 
 ## Fonctions WebXR demandées
 
-La session demande en **facultatif** `local-floor`, `bounded-floor` et **`hand-tracking`** (`src/scripts/xr/features.mjs`) :
-un casque qui ne les fournit pas ouvre quand même la session. Aucune fonction de réalité augmentée n'est demandée
-(depth-sensing, image-tracking, hit-test, anchors, plane-detection) : elles n'ont rien à mesurer dans un laboratoire
-virtuel.
+La session demande en **facultatif** `local-floor`, `bounded-floor` et **`hand-tracking`** (`src/scripts/xr/features.mjs`), ainsi que `body-tracking` et `secondary-views` :
+un casque qui ne les fournit pas ouvre quand même la session. Les fonctions de réalité augmentée (hit-test, anchors,
+plane-detection, mesh-detection, light-estimation, depth-sensing, dom-overlay, image-tracking) sont demandées par le
+mode AR (bouton « Entrer en AR ») : voir [webxr-fonctions.md](webxr-fonctions.md), qui fait le point sur toute l'API.
 
 Le panneau « Technologies » montre ce que l'appareil apporte aux gestes :
 
@@ -107,8 +107,8 @@ débrancher un câble en le tirant.
 Le groupe `aire-de-jeu` suit l'espace décalé : les panneaux VR et le contour de l'aire de jeu y sont accrochés. Le
 panneau « Technologies » montre la cadence obtenue et l'espace de référence utilisé.
 
-Ne s'appliquent pas à un labo entièrement virtuel : `hit-test`, `anchors`, `plane-detection`, `mesh-detection`,
-`depth-sensing` (réalité augmentée, `immersive-ar`). Hors VR (souris), WebXR ne fournit rien : les gestes animés de
+Les fonctions de réalité augmentée (`hit-test`, `anchors`, `plane-detection`, `mesh-detection`, `depth-sensing`…)
+servent au mode AR, qui pose la maquette sur une vraie table ([webxr-fonctions.md](webxr-fonctions.md)). Hors VR (souris), WebXR ne fournit rien : les gestes animés de
 l'écran restent.
 
 Vérifié avec IWER (Meta Quest 3 émulé, voie « pont ») : espace `bounded-floor`, 120 images/s, téléportation (la tête

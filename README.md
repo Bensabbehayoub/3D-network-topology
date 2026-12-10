@@ -150,7 +150,7 @@ Ouvrir `src/index.html` par un double-clic ne fonctionne pas (les modules JavaSc
 | [Simulation](docs/simulation.md) · [Rendu 3D](docs/rendu-3d.md) · [Aile des équipements](docs/salle-equipements.md) | fonctionnement détaillé des deux moteurs ; les dix salles d'équipements par marque et le mobilier |
 | [Contrats communs](docs/contrats.md) · [Format des scénarios](docs/format-scenario.md) · [API de rendu](docs/api-rendu.md) | interfaces entre les parties |
 | [Protocoles](docs/protocoles/) | une page par protocole, avec ses simplifications pédagogiques |
-| [Débit](docs/debit.md) · [Diagnostic](docs/diagnostic.md) · [Éditeur](docs/editeur.md) · [VR en WebGPU](docs/vr-webgpu.md) · [Laboratoire](docs/laboratoire.md) · [Consoles](docs/console.md) | compléments demandés par le superviseur (S5 à S7) |
+| [Débit](docs/debit.md) · [Diagnostic](docs/diagnostic.md) · [Éditeur](docs/editeur.md) · [VR en WebGPU](docs/vr-webgpu.md) · [Fonctions WebXR et mode AR](docs/webxr-fonctions.md) · [Laboratoire](docs/laboratoire.md) · [Consoles](docs/console.md) | compléments demandés par le superviseur (S5 à S7) |
 | [Choix du moteur de rendu](docs/choix-moteur-rendu.md) · [Tests sur appareils](docs/tests-appareils.md) · [Audit Lighthouse](docs/lighthouse.md) | choix techniques et vérifications (WebGPU et WebXR, PC et smartphones, performances) |
 | [Origine des ressources](ATTRIBUTION.md) | bibliothèques, modèles, données et aides extérieures, dont l'usage de l'IA |
 

@@ -6,6 +6,7 @@
 import { isVRSupported } from './support.mjs';
 import { initVRSession } from './session.mjs';
 import { recallCapabilities } from './features.mjs';
+import { initAR } from './ar.mjs';
 
 export async function initXR(app) {
   const slot = document.getElementById('xr-slot');
@@ -14,4 +15,6 @@ export async function initXR(app) {
   // La VR fonctionne avec les deux moteurs, WebGPU compris (src/scripts/xr/gpuBridge.mjs).
   app.xr.supported = await isVRSupported();
   initVRSession(app, slot);
+  // Réalité augmentée : un second bouton, visible si l'appareil sait ouvrir une session immersive-ar (xr/ar.mjs).
+  if (app.render && app.render.renderer) initAR(app, slot);
 }

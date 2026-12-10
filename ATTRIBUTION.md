@@ -544,3 +544,16 @@ diagnostic, éditeur, console, missions).
     partir de cette demande ; vérifiés par `npm test` (274 tests) et un essai dans un navigateur WebGPU. Les noms de
     marques et de gammes sont ceux de produits réels, cités comme faits (aucun logo, aucune image de constructeur) ;
     les façades 3D sont simplifiées.
+
+### Après S7 : fonctions de la WebXR Device API et mode AR (10 décembre 2026, Claude Opus 5.5)
+
+32. « our mentor asked us to use the maximum amount of features of webxr device api in our project while a feature
+    exist at webxi device api use it the project anywhere » — précisions données ensuite : ne prendre que ce que Rami
+    n'avait pas encore fait, et ajouter un mode AR complet.
+
+    Code, tests et documentation (`xr/ar.mjs`, `xr/arFeatures.mjs`, `xr/sessionExtras.mjs`, `xr/webxrCatalog.mjs`,
+    `xr/inlineCheck.mjs`, `ui/webxrInventory.mjs`, petites modifications de `xr/gpuBridge.mjs`, `xr/session.mjs`,
+    `xr/features.mjs`, `ui/techPanel.mjs`, `ui/techReport.mjs`, `tests/arFeatures.test.mjs`, `docs/webxr-fonctions.md`)
+    générés par Claude dans Claude Code à partir de cette demande ; vérifiés par `npm test` (375 tests) et un essai dans
+    un navigateur WebGPU avec l'émulateur IWER (Quest 3, environnement synthétique). Non vérifiés faute d'appareil :
+    estimation de la lumière, repère imprimé, DOM Overlay sur téléphone, voie directe `XRGPUBinding` en AR.

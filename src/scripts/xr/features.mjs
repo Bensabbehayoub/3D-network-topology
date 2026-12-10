@@ -23,7 +23,8 @@ export function bestFrameRate(rates) {
 }
 
 /** Fonctions facultatives demandées à l'ouverture d'une session : absentes, la VR marche quand même. */
-export const OPTIONAL_FEATURES = Object.freeze(['local-floor', 'bounded-floor', 'hand-tracking', 'body-tracking']);
+// secondary-views : vues supplémentaires (écran d'observation, caméra de capture) dessinées comme les yeux (pont : toutes les vues).
+export const OPTIONAL_FEATURES = Object.freeze(['local-floor', 'bounded-floor', 'hand-tracking', 'body-tracking', 'secondary-views']);
 
 /** Nombre d'articulations d'une main suivie (WebXR Hand Input). */
 export const HAND_JOINTS = 25;

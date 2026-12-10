@@ -23,8 +23,8 @@ import { OPTIONAL_FEATURES, bestFrameRate } from './features.mjs';
  * L'espace de référence de base : `bounded-floor` si le casque délimite une aire de jeu (ses limites se dessinent au
  * sol), sinon `local-floor`, sinon `local` (ou `fallback` déjà obtenu). xrOrigin.mjs en dérive l'espace décalé.
  */
-async function baseSpaceOf(session, fallback = null) {
-  for (const type of ['bounded-floor', 'local-floor', 'local']) {
+async function baseSpaceOf(session, fallback = null, order = ['bounded-floor', 'local-floor', 'local']) {
+  for (const type of order) {
     try { return { space: await session.requestReferenceSpace(type), type }; } catch { /* suivant */ }
     if (fallback && type === 'local-floor') return { space: fallback, type: 'local-floor' };
   }
@@ -67,6 +67,9 @@ function canvasSurface(canvas) {
   };
 }
 
+/** Évènements d'entrée relayés aux manettes du pont (la pression de la poignée a aussi un début et une fin). */
+const RELAYED = ['select', 'selectstart', 'selectend', 'squeeze', 'squeezestart', 'squeezeend'];
+
 /**
  * Manettes du pont : un groupe Three.js par main, placé à chaque image d'après la pose de
  * la manette, et qui relaie l'évènement « select » de la session (même interface que
@@ -85,7 +88,7 @@ function createRig(session) {
     return hands[Math.max(0, Math.min(1, index))];
   };
   const relay = (event) => slotOf(event.inputSource).dispatchEvent({ type: event.type, data: event.inputSource });
-  for (const type of ['select', 'selectstart', 'selectend', 'squeeze']) session.addEventListener(type, relay);
+  for (const type of RELAYED) session.addEventListener(type, relay);
   return {
     getController: (index) => hands[index],
     // Image XR en cours et espace de référence : les mains suivies s'y lisent (vrHands.mjs).
@@ -107,7 +110,7 @@ function createRig(session) {
       }
     },
     dispose() {
-      for (const type of ['select', 'selectstart', 'selectend', 'squeeze']) session.removeEventListener(type, relay);
+      for (const type of RELAYED) session.removeEventListener(type, relay);
     },
   };
 }
@@ -118,23 +121,28 @@ export function nativeWebGPUXR() {
 }
 
 /**
- * Ouvre une session VR dessinée en WebGPU.
+ * Ouvre une session immersive dessinée en WebGPU (VR par défaut ; la réalité augmentée passe par ici aussi : xr/ar.mjs).
  * @param {Object} render  API de rendu (renderer, scene, camera, runFrame…)
- * @param {{ onEnd: Function }} hooks
+ * @param {{ onEnd: Function, beforeViews?: (views: XRView[], frame: XRFrame) => void }} hooks
+ *   beforeViews : appelé à chaque image du pont avant la lecture des zones d'affichage (XRView.requestViewportScale)
+ * @param {{ sessionMode?: string, optionalFeatures?: string[], init?: Object, spaces?: string[] }} [options]
+ *   sessionMode : 'immersive-vr' ou 'immersive-ar' ; init : le reste de XRSessionInit (domOverlay, depthSensing…) ;
+ *   spaces : espaces de référence de base, du préféré au repli
  * @returns {Promise<{ session, mode: 'native'|'bridge', rig, end(): void }>}
  */
-export async function openVR(render, { onEnd }) {
+export async function openVR(render, { onEnd, beforeViews = null }, { sessionMode = 'immersive-vr', optionalFeatures = OPTIONAL_FEATURES, init = {}, spaces = undefined } = {}) {
   const { renderer } = render;
+  const spaceOrder = spaces || ['bounded-floor', 'local-floor', 'local'];
 
   // 1. WebGPU relié à WebXR par le navigateur.
   if (nativeWebGPUXR()) {
     try {
-      const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['webgpu'], optionalFeatures: [...OPTIONAL_FEATURES] });
-      renderer.xr.setReferenceSpaceType('local-floor');
+      const session = await navigator.xr.requestSession(sessionMode, { ...init, requiredFeatures: ['webgpu'], optionalFeatures: [...optionalFeatures] });
+      renderer.xr.setReferenceSpaceType(sessionMode === 'immersive-ar' ? 'local' : 'local-floor');
       await renderer.xr.setSession(session);
       session.addEventListener('end', () => onEnd(), { once: true });
       preferFrameRate(session);
-      const base = await baseSpaceOf(session, renderer.xr.getReferenceSpace());
+      const base = await baseSpaceOf(session, renderer.xr.getReferenceSpace(), spaceOrder);
       // Le rendu lit la tête et les mains dans l'espace qu'on lui donne (décalé : xrOrigin.mjs).
       return { session, mode: 'native', rig: renderer.xr, baseSpace: base.space, spaceType: base.type, setSpace: (space) => renderer.xr.setReferenceSpace(space), end: () => session.end() };
     } catch (error) {
@@ -144,7 +152,7 @@ export async function openVR(render, { onEnd }) {
 
   // 2. Pont : WebGPU dessine dans le canevas, notre boucle suit la tête et les manettes.
   // Fonctions facultatives (suivi des mains compris) : absentes, la session s'ouvre quand même.
-  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: [...OPTIONAL_FEATURES] });
+  const session = await navigator.xr.requestSession(sessionMode, { ...init, optionalFeatures: [...optionalFeatures] });
   let layer;
   try {
     layer = new XRWebGLLayer(session, canvasSurface(renderer.domElement));
@@ -154,7 +162,7 @@ export async function openVR(render, { onEnd }) {
   }
   session.updateRenderState({ baseLayer: layer, depthNear: 0.05, depthFar: 200 });
   preferFrameRate(session);
-  const base = await baseSpaceOf(session);
+  const base = await baseSpaceOf(session, null, spaceOrder);
   let space = base.space; // remplacé par l'espace décalé de xrOrigin.mjs (setSpace)
 
   const canvas = renderer.domElement;
@@ -175,6 +183,7 @@ export async function openVR(render, { onEnd }) {
     if (renderer.getPixelRatio() !== 1) renderer.setPixelRatio(1);
     const size = renderer.getSize(new THREE.Vector2());
     if (size.x !== canvas.width || size.y !== canvas.height) renderer.setSize(canvas.width, canvas.height, false);
+    if (beforeViews) beforeViews(pose.views, frame); // résolution dynamique (XRView.requestViewportScale) avant getViewport
     // Une vue de largeur nulle (affichage « mono » de l'émulateur) est ignorée.
     const views = pose.views.filter((view) => layer.getViewport(view).width > 0);
     eyes.cameras.length = views.length;
@@ -214,5 +223,5 @@ export async function openVR(render, { onEnd }) {
     render.resumeLoop();
     onEnd();
   }, { once: true });
-  return { session, mode: 'bridge', rig, baseSpace: base.space, spaceType: base.type, setSpace: (next) => { space = next; }, end: () => session.end() };
+  return { session, mode: 'bridge', rig, layer, baseSpace: base.space, spaceType: base.type, setSpace: (next) => { space = next; }, end: () => session.end() };
 }
