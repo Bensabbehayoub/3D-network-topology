@@ -167,6 +167,19 @@ Protocoles livrés (chacun réalise `Protocol`) : `arp`, `icmp`, `udp`, `dns`, `
 | **Factory** | `loadDeviceTypes()` (`src/scripts/sim/network.mjs`) et `createDeviceFactory()` (`src/scripts/render/factory.mjs`) | à partir de l'objet JSON d'un équipement, créer le bon comportement (hôte, routeur, switch) et le bon modèle 3D. |
 | **State** | `StateMachine` (`src/scripts/sim/state.mjs`) | prêt, lecture, pause, terminé : les transitions interdites sont refusées et l'interface sait quels boutons activer. |
 
+## Autres patrons présents dans le code
+
+En plus des cinq patrons du cahier des charges, le code en applique d'autres, apparus avec le rendu 3D, l'éditeur et la VR :
+
+| Patron | Où | Pourquoi |
+| --- | --- | --- |
+| **Facade** | `RENDER_API` (`src/scripts/render/api.mjs`) | tout le rendu 3D (scène, caméra, équipements, câbles, laboratoire) derrière une seule liste de fonctions ; les autres modules ne passent que par elle, et un test vérifie que le vrai rendu et le faux la fournissent exactement. |
+| **Mock / Null Object** | `createMockRender()` (`src/scripts/render/mockRender.mjs`), `createMockSimulation()` (`src/scripts/sim/mockEngine.mjs`) | même interface que le vrai rendu ou la vraie simulation, sans carte graphique ni moteur : l'interface se développe et se teste seule, et la page reste utilisable (avec un message) si WebGPU manque. |
+| **Adapter** | `createRig()` (`src/scripts/xr/gpuBridge.mjs`) | le pont WebGPU pour émulateurs expose les manettes avec la même interface que `renderer.xr.getController(i)` (évènements `select`, `squeeze`) : `controllers.mjs`, `vrHands.mjs` et `directHands.mjs` servent aux deux voies VR. |
+| **Memento** | historique de l'éditeur (`src/scripts/ui/editorPanel.mjs`), opérations pures de `src/scripts/sim/builder.mjs` et `src/scripts/render/labLayout.mjs` | chaque opération rend un nouveau brouillon sans toucher à l'ancien : garder les versions précédentes suffit pour annuler et rétablir, sans code d'inversion. |
+| **Flyweight** | caches `shared()` / `once()` de géométries et de matériaux (`deviceModels.mjs`, `labFurniture.mjs`, `labHands.mjs`), `InstancedMesh` des voyants, des prises et des plaques d'obturation | des milliers de pièces partagent les mêmes géométries et matériaux : moins de mémoire et d'appels de dessin (indispensable pour 72 images par seconde en VR). |
+| **Composite** | graphe de scène Three.js : salle → meubles → équipements → prises ; main → os → phalanges (`labHands.mjs`) | un groupe se manipule comme un seul objet : on le déplace, le cache, le vise ou le pose d'un geste, quel que soit son contenu. |
+
 ## Choix de conception
 
 - **`Network` ne connaît aucun protocole.** Il transporte des trames d'un bout à l'autre d'un câble. Les protocoles
