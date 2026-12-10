@@ -20,7 +20,7 @@
 
 import * as THREE from 'three';
 import { LAB_SCALE } from '../labLayout.mjs';
-import { createEquipmentRoom } from './room.mjs';
+import { equipmentRoomSteps } from './room.mjs';
 import { createCorridor } from './corridor.mjs';
 import { buildEquipment } from './models.mjs';
 import { simCableOf, CABLE_REELS } from './catalog.mjs';
@@ -63,6 +63,11 @@ function roomOf(hit) {
   return null;
 }
 
+/** Construction en arrière-plan : au plus tant de ms d'affilée par tranche de salle (une image dure 11 à 16 ms). */
+const BUILD_BUDGET = 6;
+/** Ombres de la salle où l'on entre : préparées en autant de lots (une image chacun). */
+const SHADOW_STAGES = 8;
+
 /** Taille d'une maquette de meuble tenue en main (m). */
 const MODEL_SIZE = 0.45;
 
@@ -75,7 +80,7 @@ const MODEL_SIZE = 0.45;
  *   background : construit les salles l'une après l'autre en arrière-plan (sinon, à la demande seulement).
  */
 export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {}, furnitureModel = null, background = true,
-  onRoomBuilt = () => {}, onRoomDisposed = () => {} }) {
+  onRoomBuilt = () => {}, onRoomDisposed = () => {}, invalidateShadows = () => {} }) {
   const group = new THREE.Group();
   group.name = 'aile-equipements';
   group.visible = false;
@@ -97,8 +102,10 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
   let version = 0; // change à chaque salle construite ou reconstruite (le labo relit alors worldRects)
   let disposed = false;
   let buildTimer = null;
+  /** Salles en cours de construction en arrière-plan : id → générateur (room.mjs, equipmentRoomSteps). */
+  const pending = new Map();
 
-  function build(id, remote = false) {
+  function build(id, remote = false, ready = null) {
     if (disposed) throw new Error('Equipment wing disposed');
     if (!ROOM_BY_ID[id]) throw new Error(`Unknown room: ${id}`);
     if (built[id]) {
@@ -106,7 +113,15 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       return built[id];
     }
     const room = ROOM_BY_ID[id];
-    const made = createEquipmentRoom({ plan: plans[id], furnitureModel });
+    // Commencée en arrière-plan : on termine seulement les tranches qui restent ; sinon, tout d'un coup.
+    let made = ready;
+    if (!made) {
+      const steps = pending.get(id) || equipmentRoomSteps({ plan: plans[id], furnitureModel });
+      pending.delete(id);
+      let step = steps.next();
+      while (!step.done) step = steps.next();
+      made = step.value;
+    }
     const { dx, dz } = roomOffset(room);
     made.group.position.set(dx, 0, dz);
     made.group.userData.roomId = id;
@@ -129,6 +144,8 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
   /** Reconstruit la salle `id` d'après `next`. */
   function rebuild(id, next) {
     plans[id] = next;
+    // Une construction en arrière-plan d'après l'ancien plan est abandonnée ; la salle sera refaite d'après le nouveau.
+    if (pending.delete(id) && queue && !built[id]) queue.unshift(id);
     const old = built[id];
     if (!old) return;
     delete built[id];
@@ -154,24 +171,82 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     refreshPickables();
     const current = here.place === 'room' && built[here.room.id] ? built[here.room.id].group : null;
     if (shadowRoots && current !== shadowed) {
-      if (shadowed) shadowRoots.delete(shadowed);
-      if (current) shadowRoots.add(current);
+      if (shadowed) { shadowRoots.delete(shadowed); finishShadows(); }
+      if (current) { shadowRoots.add(current); stageShadows(current); }
       shadowed = current;
     }
   }
 
-  /** Construit les salles restantes l'une après l'autre, sans bloquer l'image (les plus proches d'abord). */
+  // Ombres portées de la salle où Steve entre : la première passe d'ombre qui la contient prépare d'un coup chacun
+  // de ses objets (≈ 120 ms mesurés, une image figée au passage de la porte). Les objets se mettent à porter leur
+  // ombre par lots, sur SHADOW_STAGES images ; la carte d'ombre est refaite à chaque lot.
+  let staging = null; // { casters: Mesh[], next: number }
+  function stageShadows(room) {
+    const casters = [];
+    room.traverse((object) => { if (object.isMesh && object.castShadow) { object.castShadow = false; casters.push(object); } });
+    staging = { casters, next: 0 };
+  }
+  function stepShadows() {
+    if (!staging) return;
+    const batch = Math.max(1, Math.ceil(staging.casters.length / SHADOW_STAGES));
+    for (const object of staging.casters.slice(staging.next, staging.next + batch)) object.castShadow = true;
+    staging.next += batch;
+    invalidateShadows();
+    if (staging.next >= staging.casters.length) staging = null;
+  }
+  function finishShadows() {
+    if (!staging) return;
+    for (const object of staging.casters) object.castShadow = true;
+    staging = null;
+  }
+
+  /**
+   * Construit les salles restantes l'une après l'autre, sans bloquer l'image (les plus proches d'abord) : chaque salle
+   * avance par tranches (sol, murs, une baie, une étagère, la fusion…) dans les moments où le navigateur n'a rien
+   * d'autre à faire (requestIdleCallback), jamais plus de BUILD_BUDGET ms d'affilée.
+   */
   function prebuild() {
     if (queue || !background || disposed) return;
     queue = ROOMS.slice().sort((a, b) => a.index - b.index).map((room) => room.id);
-    const next = () => {
+    let current = null; // { id, steps }
+    const slice = (deadline) => {
+      buildTimer = null;
       if (disposed) return;
-      while (queue.length && built[queue[0]] && !built[queue[0]].remoteOnly) queue.shift();
-      if (!queue.length) return;
-      build(queue.shift());
-      buildTimer = setTimeout(next, 120);
+      const start = performance.now();
+      const left = () => (deadline && typeof deadline.timeRemaining === 'function' ? deadline.timeRemaining() : BUILD_BUDGET - (performance.now() - start));
+      do {
+        if (!current) {
+          while (queue.length && built[queue[0]] && !built[queue[0]].remoteOnly) queue.shift();
+          if (!queue.length) return;
+          const id = queue.shift();
+          if (built[id]) { build(id); continue; } // déjà construite pour une caméra (remoteOnly) : elle devient visitable
+          current = { id, steps: pending.get(id) || equipmentRoomSteps({ plan: plans[id], furnitureModel }) };
+          pending.set(id, current.steps);
+        }
+        // Salle prise entre-temps (Steve y est entré : build() l'a terminée) ou reconstruite : on passe à la suivante.
+        if (pending.get(current.id) !== current.steps) { current = null; continue; }
+        const step = current.steps.next();
+        if (step.done) {
+          pending.delete(current.id);
+          if (!built[current.id]) build(current.id, false, step.value);
+          current = null;
+        }
+      } while (left() > 1 && performance.now() - start < BUILD_BUDGET);
+      later(slice);
     };
-    buildTimer = setTimeout(next, 0);
+    later(slice);
+  }
+  /** Prochaine tranche : au prochain moment libre du navigateur (au plus tard après 120 ms), sinon dans une image. */
+  function later(fn) {
+    if (disposed) return;
+    if (typeof requestIdleCallback === 'function') buildTimer = { idle: requestIdleCallback(fn, { timeout: 120 }) };
+    else buildTimer = { timer: setTimeout(() => fn(null), 16) };
+  }
+  function cancelLater() {
+    if (!buildTimer) return;
+    if (buildTimer.idle !== undefined && typeof cancelIdleCallback === 'function') cancelIdleCallback(buildTimer.idle);
+    if (buildTimer.timer !== undefined) clearTimeout(buildTimer.timer);
+    buildTimer = null;
   }
 
   // ------------------------------------------------------------------ ce que Steve tient
@@ -337,6 +412,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
       if (here.place === 'room') build(here.room.id);
       if (here.place === 'corridor') for (const id of wanted()) if ((built[id] && built[id].remoteOnly) || (!built[id] && queue === null)) build(id);
       if (changed || here.place === 'corridor') showRooms();
+      stepShadows();
       if (here.place !== 'lab') prebuild();
       return { place: here.place, room: here.place === 'room' ? here.room : null, labVisible: here.place !== 'room', changed };
     },
@@ -489,7 +565,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
 
     dispose() {
       if (disposed) return;
-      disposed = true; clearTimeout(buildTimer); queue = null;
+      disposed = true; cancelLater(); pending.clear(); queue = null;
       release();
       if (shadowRoots && shadowed) shadowRoots.delete(shadowed);
       for (const [id, made] of Object.entries(built)) { onRoomDisposed(id, made); made.dispose(); }

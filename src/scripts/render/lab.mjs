@@ -1028,6 +1028,7 @@ export function createLab(render, sim) {
           render.precompile?.(made.group);
         },
         onRoomDisposed: (id) => render.surveillance?.unbindRoom(id),
+        invalidateShadows: () => render.invalidateShadows && render.invalidateShadows(),
       });
       placeAnnex();
       render.precompile?.(annex.corridorGroup);
