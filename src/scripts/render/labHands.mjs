@@ -240,7 +240,13 @@ const PINCH_FINGERS = {
 // Pendant le branchement, la main gauche (le rouleau) descend et s'écarte : on voit la prise.
 const COIL_ASIDE = new THREE.Vector3(-0.07, -0.13, 0.08);
 const PLUG_COMFORT = 0.5; // pour brancher, Steve se tient plus près (un seul bras, geste précis)
-const LEFT_ASIDE = new THREE.Vector3(-0.06, -0.2, 0.12); // main gauche libre pendant le vissage
+const LEFT_ASIDE = new THREE.Vector3(-0.06, -0.2, 0.12);
+// Modèle de bras d'une manette sans suivi de position (XRPose.emulatedPosition) : coude près du corps, avant-bras de 30 cm.
+const ARM_MODEL_ELBOW = { [-1]: new THREE.Vector3(-0.19, -0.62, -0.08), [1]: new THREE.Vector3(0.19, -0.62, -0.08) };
+const ARM_MODEL_FOREARM = 0.3;
+// Ce que Steve tient en VR traîne derrière les mains selon leur vitesse (XRPose.linearVelocity) : il a du poids.
+const HELD_LAG = 0.035; // s de retard
+const HELD_SWAY = 0.06; // inclinaison (rad) par rad/s de rotation des mains (XRPose.angularVelocity) // main gauche libre pendant le vissage
 const GAZE_SHARE = 0.8; // il tourne la tête aux quatre cinquièmes vers ce qu'il fait (les yeux font le reste)
 const RACK_COMFORT = 0.48; // en baie, à la fin de l'insertion : les yeux à 48 cm de la façade (pour visser)
 // Tournevis tenu à pleine main (repère de la main) : manche dans le poing, tige vers l'avant ; la
@@ -795,8 +801,16 @@ export function createHands(camera, scene) {
    * `follow` : la main ne bouge pas (VR : c'est la vraie main), l'épaule avance s'il le faut ; sinon
    * la main reste au bout du bras.
    */
-  function placeArm(data, follow) {
+  function placeArm(data, follow, real = null) {
     const wrist = WRIST.clone().applyQuaternion(data.hand.quaternion).add(data.hand.position);
+    if (real) {
+      // Bras suivi par le casque (Body Tracking) : épaule et coude réels, l'avant-bras va du poignet au coude.
+      data.arm.fore.position.copy(wrist);
+      data.arm.fore.quaternion.setFromUnitVectors(Z_AXIS, real.elbow.clone().sub(wrist).normalize());
+      data.arm.upper.position.copy(real.elbow);
+      data.arm.upper.quaternion.setFromUnitVectors(Z_AXIS, real.shoulder.clone().sub(real.elbow).normalize());
+      return;
+    }
     const shoulder = data.shoulder.clone();
     if (follow) {
       const gap = wrist.distanceTo(shoulder) - (UPPER + FORE) * 0.98;
@@ -815,7 +829,9 @@ export function createHands(camera, scene) {
 
   // ------------------------------------------------------------------ VR : les vraies mains
   let vrMode = false;
-  const tracked = { [-1]: null, [1]: null }; // { matrix (Matrix4, monde : le poignet), fingers, thumb }
+  // { matrix (Matrix4, monde : le poignet), fingers, thumb, fit?, velocity?, angular?, emulated?, shoulder?, elbow? }
+  // (src/scripts/xr/vrHands.mjs : ce que WebXR fournit de la main de l'utilisateur)
+  const tracked = { [-1]: null, [1]: null };
   let room = null; // la salle (lab.mjs) : en VR elle se déplace avec Steve, la fiche branchée la suit
   const scratch = new THREE.Vector3();
   /** Mains suivies ou posées sur les manettes : poignet, phalanges, bras. */
@@ -827,10 +843,30 @@ export function createHands(camera, scene) {
       data.hand.visible = data.skin.visible = !!t;
       if (!t) continue;
       new THREE.Matrix4().multiplyMatrices(bodyInverse, t.matrix).decompose(data.hand.position, data.hand.quaternion, scratch);
+      // Manette sans suivi de position (XRPose.emulatedPosition) : un modèle de bras la place, depuis le coude,
+      // dans la direction où elle pointe (seule son orientation est réelle).
+      if (t.emulated) data.hand.position.copy(ARM_MODEL_ELBOW[data.side]).add(new THREE.Vector3(0, 0, -ARM_MODEL_FOREARM).applyQuaternion(data.hand.quaternion));
       data.fingers.forEach((joints, f) => joints.forEach((joint, i) => { joint.rotation.x = -t.fingers[f][i]; }));
       data.thumb.forEach((joint, i) => { if (i > 0) joint.rotation.x = -t.thumb[i - 1]; });
-      placeArm(data, true);
+      fitHand(data, t.fit);
+      const real = t.shoulder && t.elbow ? { shoulder: toBody(t.shoulder), elbow: toBody(t.elbow) } : null;
+      placeArm(data, true, real);
     }
+  }
+  const toBody = (p) => new THREE.Vector3(...p).applyMatrix4(bodyInverse);
+  /**
+   * La main dessinée à la taille de la main de l'utilisateur (XRFrame.fillJointRadii et positions des articulations,
+   * handPose.mjs) : toute la main à l'échelle de sa paume, chaque doigt allongé et épaissi par son premier os (ses
+   * phalanges suivent). Sans mesure (manette, écran), la taille du modèle.
+   */
+  function fitHand(data, fit) {
+    data.hand.scale.setScalar(fit ? fit.palm : 1);
+    data.fingers.forEach((joints, f) => {
+      const part = fit && fit.fingers[f];
+      joints[0].scale.set(part ? part.radius : 1, part ? part.radius : 1, part ? part.length : 1);
+    });
+    const thumb = fit && fit.thumb;
+    data.thumb[0].scale.set(thumb ? thumb.radius : 1, thumb ? thumb.radius : 1, thumb ? thumb.length : 1);
   }
   /** Le creux de la main `side` (monde) : là où se tient un objet. */
   const palmOf = (side) => new THREE.Vector3(0, -0.035, -0.06).applyMatrix4(tracked[side].matrix);
@@ -855,9 +891,17 @@ export function createHands(camera, scene) {
       center = palmOf(side).add(new THREE.Vector3(0, 0, -0.18).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, headEuler.y, 0))));
       yaw = headEuler.y;
     }
+    // Inertie : l'objet suit les mains avec un léger retard (leur vitesse) et se balance quand elles tournent.
+    const speeds = [l, r].filter((t) => t && t.velocity);
+    if (speeds.length) {
+      const v = speeds.reduce((sum, t) => sum.add(new THREE.Vector3(...t.velocity)), new THREE.Vector3()).divideScalar(speeds.length);
+      center.addScaledVector(v, -HELD_LAG);
+    }
+    const spins = [l, r].filter((t) => t && t.angular);
+    const roll = spins.length ? clamp(-spins.reduce((sum, t) => sum + t.angular[2], 0) / spins.length * HELD_SWAY, -0.15, 0.15) : 0;
     heldSlot.position.copy(center.applyMatrix4(bodyInverse));
     const bodyTurn = body.getWorldQuaternion(new THREE.Quaternion()).invert();
-    heldSlot.quaternion.copy(bodyTurn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)));
+    heldSlot.quaternion.copy(bodyTurn.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, roll, 'YXZ'))));
   }
 
   /** Applique un instant d'un geste à un objet (position, orientation, échelle de `from` à `to`). */
@@ -1099,7 +1143,7 @@ export function createHands(camera, scene) {
         applyTracked();
         placeHeldVR();
       } else {
-        for (const data of [left, right]) data.hand.visible = data.skin.visible = true;
+        for (const data of [left, right]) { data.hand.visible = data.skin.visible = true; fitHand(data, null); }
         heldSlot.scale.set(1, 1, 1);
         animatePlug(dt);
         updatePosture(dt, ...gestureBend());

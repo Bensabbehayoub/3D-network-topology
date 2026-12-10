@@ -1,7 +1,7 @@
 // Mains de Steve en VR (src/scripts/xr/handPose.mjs) : articulations suivies et boutons des manettes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { JOINTS, CURL_ANGLES, readHand, controllerHand, nextPinch, nextFist, anglesOf } from '../xr/handPose.mjs';
+import { JOINTS, CURL_ANGLES, readHand, controllerHand, nextPinch, nextFist, anglesOf, MODEL_HAND, measureHand, handFit, blendFit, armOf } from '../xr/handPose.mjs';
 
 const SIDE = [1, 0, 0]; // axe x du poignet : doigts vers -z, dos de la main vers +y
 
@@ -77,4 +77,45 @@ test('manettes : l\'index suit la gâchette, les autres doigts la poignée, le p
   assert.deepEqual(anglesOf(1), [...CURL_ANGLES]);
   // Sans boutons (manette inconnue) : une main au repos, pas d'erreur.
   assert.ok(controllerHand(null).curl[1] > 0.5);
+});
+
+/** La fausse main, agrandie de `k` (toutes les articulations), et des rayons d'articulation de `r` mètres. */
+const scaled = (joints, k) => Object.fromEntries(Object.entries(joints).map(([n, p]) => [n, p.map((v) => v * k)]));
+const radii = (r) => Object.fromEntries(JOINTS.map((n) => [n, r]));
+
+test('main de l\'utilisateur : mesurée sur ses articulations (fillPoses) et leurs rayons (fillJointRadii)', () => {
+  const hand = fakeHand();
+  const m = measureHand(hand, radii(0.009));
+  assert.equal(m.fingers.length, 4);
+  assert.ok(Math.abs(m.fingers[1].length - (0.04 + 0.025 + 0.02)) < 1e-9, 'trois phalanges du majeur');
+  assert.equal(m.fingers[0].radius, 0.009);
+  assert.equal(measureHand(hand, null).fingers[0].radius, null, 'sans rayons : épaisseur du modèle');
+  const missing = { ...hand }; delete missing.wrist;
+  assert.equal(measureHand(missing), null);
+});
+
+test('main de l\'utilisateur : la main dessinée prend sa taille (paume, longueur et épaisseur des doigts)', () => {
+  const base = handFit(measureHand(fakeHand(), radii(0.009)));
+  const big = handFit(measureHand(scaled(fakeHand(), 1.2), radii(0.009 * 1.2)));
+  assert.ok(Math.abs(big.palm / base.palm - 1.2) < 1e-9, 'une main 20 % plus grande : une paume 20 % plus grande');
+  big.fingers.forEach((f, i) => {
+    assert.ok(Math.abs(f.length - base.fingers[i].length) < 1e-9, 'mêmes proportions, relatives à la paume');
+    assert.ok(Math.abs(f.radius - base.fingers[i].radius) < 1e-9);
+  });
+  // Des doigts plus épais à paume égale : l'épaisseur seule change.
+  const thick = handFit(measureHand(fakeHand(), radii(0.012)));
+  assert.ok(thick.fingers[0].radius > base.fingers[0].radius && thick.palm === base.palm);
+  // Une mesure aberrante est bornée ; la moyenne glissante ne saute pas d'une image à l'autre.
+  const wild = handFit(measureHand(scaled(fakeHand(), 5), radii(0.2)));
+  assert.equal(wild.palm, 1.4);
+  const smooth = blendFit(base, big, 0.1);
+  assert.ok(smooth.palm > base.palm && smooth.palm < big.palm);
+  assert.equal(blendFit(null, base), base);
+  assert.ok(MODEL_HAND.fingers[1].length > MODEL_HAND.fingers[3].length, 'l\'auriculaire est le plus court');
+});
+
+test('bras suivis (Body Tracking) : épaule et coude, ou rien si le corps n\'est pas suivi', () => {
+  const body = { 'left-arm-upper': [-0.2, 1.4, 0], 'left-arm-lower': [-0.25, 1.1, -0.1] };
+  assert.deepEqual(armOf(-1, (n) => body[n] || null), { shoulder: [-0.2, 1.4, 0], elbow: [-0.25, 1.1, -0.1] });
+  assert.equal(armOf(1, (n) => body[n] || null), null);
 });

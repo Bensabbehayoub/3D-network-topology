@@ -93,6 +93,11 @@ export function techRows(f) {
     // Mouvements : cadence d'images demandée au casque (updateTargetFrameRate) et espace de référence de l'aire de jeu.
     if (seen.frameRate) row('frameRate', 'ok', 'tech.v.frameRate', { rate: String(seen.frameRate), best: String(seen.bestFrameRate || seen.frameRate) });
     if (seen.space) row('space', 'ok', seen.space === 'bounded-floor' ? 'tech.v.spaceBounded' : 'tech.v.spaceFloor');
+    // Mains : ce que WebXR a fourni et que l'application a utilisé (vrHands.mjs).
+    const data = seen.handData || {};
+    const names = [['fillPoses', 'fillPoses'], ['jointRadii', 'fillJointRadii'], ['velocity', 'linearVelocity / angularVelocity'], ['emulated', 'emulatedPosition'], ['body', 'Body Tracking']].filter(([key]) => data[key]).map(([, name]) => name);
+    if (names.length) row('handData', 'ok', 'tech.v.handData', { list: names.join(', ') });
+    else row('handData', 'na', 'tech.v.handDataNone');
   }
 
   // Application installable et hors ligne.

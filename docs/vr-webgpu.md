@@ -69,6 +69,22 @@ d'une solution maison. Pour les déplacements et le suivi en VR (`src/scripts/xr
 | Fluidité | `XRSession.supportedFrameRates` + `updateTargetFrameRate()` : la cadence la plus haute du casque (évènement `frameratechange`) | cadence par défaut |
 | Horloge des animations | `XRFrame.predictedDisplayTime` : câble, objets qui se posent, gestes avancent jusqu'à l'instant où l'image sera affichée | `requestAnimationFrame` |
 
+Pour les mains (`src/scripts/xr/vrHands.mjs`, `handPose.mjs`, `labHands.mjs`) :
+
+| Mouvement | Fonction WebXR | Avant |
+| --- | --- | --- |
+| Lire une main suivie | `XRFrame.fillPoses` : ses 25 articulations en un appel (`getJointPose` en repli) | 25 appels `getJointPose` |
+| La main de Steve à la taille de celle de l'utilisateur | `XRFrame.fillJointRadii` et distances entre articulations : paume, longueur et épaisseur de chaque doigt (`measureHand`, `handFit`, moyenne glissante) | main de taille fixe |
+| Inertie de ce que Steve tient | `XRPose.linearVelocity` / `angularVelocity` (poignée de la manette ou de la main) : l'objet traîne un peu derrière les mains et se balance quand elles tournent | aucun |
+| Manette sans suivi de position (3 degrés de liberté) | `XRPose.emulatedPosition` (tête suivie, manette émulée) : la main est placée par un modèle de bras (coude près du corps, avant-bras dans la direction de la manette) | position prise telle quelle |
+| Épaules et coudes | Body Tracking (`body-tracking`, `XRFrame.body`, articulations `left-arm-upper` et `left-arm-lower`) quand le casque suit le corps | épaules estimées sous le casque (toujours le repli) |
+
+Les poses sont déjà prédites par le casque pour l'instant d'affichage : elles ne sont pas extrapolées. Le panneau
+« Technologies » liste les données des mains effectivement utilisées. Vérifié avec IWER : `fillPoses` et
+`fillJointRadii` (main émulée : paume ×1,085, doigts ×0,85 à 0,95). L'émulateur ne fournit ni vitesses ni Body
+Tracking (l'inertie et les bras suivis se vérifieront sur un Quest) et marque ses poses comme émulées même suivies en
+position : une pose « émulée » qui bouge de plus de 3 cm par rapport à la tête est donc traitée comme suivie.
+
 Le groupe `aire-de-jeu` suit l'espace décalé : les panneaux VR et le contour de l'aire de jeu y sont accrochés. Le
 panneau « Technologies » montre la cadence obtenue et l'espace de référence utilisé.
 
