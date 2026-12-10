@@ -17,7 +17,30 @@
 // (activer WebGPU-WebXR dans les réglages expérimentaux du navigateur du casque).
 
 import * as THREE from 'three';
-import { OPTIONAL_FEATURES } from './features.mjs';
+import { OPTIONAL_FEATURES, bestFrameRate } from './features.mjs';
+
+/**
+ * L'espace de référence de base : `bounded-floor` si le casque délimite une aire de jeu (ses limites se dessinent au
+ * sol), sinon `local-floor`, sinon `local` (ou `fallback` déjà obtenu). xrOrigin.mjs en dérive l'espace décalé.
+ */
+async function baseSpaceOf(session, fallback = null) {
+  for (const type of ['bounded-floor', 'local-floor', 'local']) {
+    try { return { space: await session.requestReferenceSpace(type), type }; } catch { /* suivant */ }
+    if (fallback && type === 'local-floor') return { space: fallback, type: 'local-floor' };
+  }
+  return { space: fallback, type: 'local' };
+}
+
+/**
+ * Cadence d'images : la plus haute que propose le casque (XRSession.supportedFrameRates, updateTargetFrameRate) ;
+ * les mouvements y gagnent en fluidité. Sans cette API, la cadence par défaut du casque.
+ */
+function preferFrameRate(session) {
+  const best = bestFrameRate(session.supportedFrameRates);
+  if (best && typeof session.updateTargetFrameRate === 'function' && best !== session.frameRate) {
+    session.updateTargetFrameRate(best).catch(() => { /* refusée : la cadence par défaut */ });
+  }
+}
 
 /** Erreur avec un texte prêt à afficher dans les deux langues. */
 export class XRBridgeError extends Error {
@@ -110,7 +133,10 @@ export async function openVR(render, { onEnd }) {
       renderer.xr.setReferenceSpaceType('local-floor');
       await renderer.xr.setSession(session);
       session.addEventListener('end', () => onEnd(), { once: true });
-      return { session, mode: 'native', rig: renderer.xr, end: () => session.end() };
+      preferFrameRate(session);
+      const base = await baseSpaceOf(session, renderer.xr.getReferenceSpace());
+      // Le rendu lit la tête et les mains dans l'espace qu'on lui donne (décalé : xrOrigin.mjs).
+      return { session, mode: 'native', rig: renderer.xr, baseSpace: base.space, spaceType: base.type, setSpace: (space) => renderer.xr.setReferenceSpace(space), end: () => session.end() };
     } catch (error) {
       console.info('[vr] WebGPU-WebXR refusé, essai du pont :', error.message || error);
     }
@@ -127,12 +153,9 @@ export async function openVR(render, { onEnd }) {
     throw new XRBridgeError('xr.needWebGPUXR', error);
   }
   session.updateRenderState({ baseLayer: layer, depthNear: 0.05, depthFar: 200 });
-  let space;
-  try {
-    space = await session.requestReferenceSpace('local-floor');
-  } catch {
-    space = await session.requestReferenceSpace('local');
-  }
+  preferFrameRate(session);
+  const base = await baseSpaceOf(session);
+  let space = base.space; // remplacé par l'espace décalé de xrOrigin.mjs (setSpace)
 
   const canvas = renderer.domElement;
   const rig = createRig(session);
@@ -175,7 +198,8 @@ export async function openVR(render, { onEnd }) {
     render.camera.matrixWorld.copy(eyes.matrixWorld);
     render.camera.matrixWorld.decompose(render.camera.position, render.camera.quaternion, render.camera.scale);
     rig.update(frame, space);
-    render.runFrame(time, () => renderer.render(render.scene, eyes));
+    // Les animations avancent jusqu'à l'instant où l'image sera VRAIMENT affichée (XRFrame.predictedDisplayTime).
+    render.runFrame(frame.predictedDisplayTime || time, () => renderer.render(render.scene, eyes));
   }
 
   render.pauseLoop();
@@ -190,5 +214,5 @@ export async function openVR(render, { onEnd }) {
     render.resumeLoop();
     onEnd();
   }, { once: true });
-  return { session, mode: 'bridge', rig, end: () => session.end() };
+  return { session, mode: 'bridge', rig, baseSpace: base.space, spaceType: base.type, setSpace: (next) => { space = next; }, end: () => session.end() };
 }

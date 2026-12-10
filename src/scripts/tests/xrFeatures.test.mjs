@@ -1,7 +1,7 @@
 // Fonctions WebXR demandées et réellement fournies (src/scripts/xr/features.mjs), sans navigateur.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OPTIONAL_FEATURES, HAND_JOINTS, FEELS, vibrate, apiSupport, canVibrate, sessionCapabilities, mergeCapabilities, watchSession, rememberCapabilities, recallCapabilities } from '../xr/features.mjs';
+import { OPTIONAL_FEATURES, HAND_JOINTS, FEELS, vibrate, bestFrameRate, apiSupport, canVibrate, sessionCapabilities, mergeCapabilities, watchSession, rememberCapabilities, recallCapabilities } from '../xr/features.mjs';
 
 /** Fausse session WebXR : sources d'entrée modifiables et évènement « inputsourceschange ». */
 function fakeSession({ features = null, sources = [] } = {}) {
@@ -41,6 +41,7 @@ test('XR : ce que fournit une session (mains, manettes, vibration, fonctions acc
   const session = fakeSession({ features: ['webgpu', 'local-floor', 'hand-tracking'], sources: [hand(), hand()] });
   assert.deepEqual(sessionCapabilities(session, 'native'), {
     mode: 'native', features: ['hand-tracking', 'local-floor', 'webgpu'], hands: 2, handFeature: true, controllers: 0, haptics: false,
+    frameRate: null, bestFrameRate: null,
   });
   const emulator = sessionCapabilities(fakeSession({ sources: [controller(false), controller(false)] }), 'bridge');
   assert.deepEqual([emulator.features, emulator.controllers, emulator.haptics, emulator.handFeature], [null, 2, false, false]);
@@ -91,4 +92,13 @@ test('vibration : butée, vis serrée et clic font vibrer les manettes qui le pe
   assert.equal(vibrate(null, 'stop'), 0);
   assert.equal(vibrate({ inputSources: sources }, 'inconnu'), 0);
   assert.equal(vibrate({ inputSources: [{ gamepad: { hapticActuators: [{ pulse: () => { throw new Error('non'); } }] } }] }, 'snug'), 0);
+});
+
+test('XR : la cadence d\'images la plus haute que propose le casque (updateTargetFrameRate)', () => {
+  assert.equal(bestFrameRate(new Float32Array([72, 90, 120])), 120);
+  assert.equal(bestFrameRate([72, 80]), 80);
+  assert.equal(bestFrameRate(undefined), null, 'sans supportedFrameRates : la cadence par défaut');
+  assert.equal(bestFrameRate([]), null);
+  const caps = sessionCapabilities({ inputSources: [], frameRate: 89.9, supportedFrameRates: [72, 90] }, 'native');
+  assert.deepEqual([caps.frameRate, caps.bestFrameRate], [90, 90]);
 });
