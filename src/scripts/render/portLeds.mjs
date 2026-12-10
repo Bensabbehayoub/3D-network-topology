@@ -13,7 +13,7 @@
 // par deviceModels.mjs). L'activité suit l'horloge SIMULÉE : en pause, les voyants se figent.
 
 import * as THREE from 'three';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { portLedState, LED_COLORS } from './deviceLayout.mjs';
 
 /** Fréquence de mise à jour (ms réelles) : largement assez pour l'œil. */
@@ -102,7 +102,7 @@ export function createPortLeds(render, sim) {
     }
   }
 
-  sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => index(scenario));
+  onScenario(sim, ({ scenario }) => index(scenario));
   sim.on(Topics.RESET, () => { activeUntil.clear(); elapsed = REFRESH; });
   sim.on(Topics.PACKET_SEND, (event) => mark(event.linkId, event.time + Math.max(event.duration || 0, MIN_ACTIVITY)));
   render.onFrame((dt) => {

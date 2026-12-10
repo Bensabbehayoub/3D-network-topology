@@ -9,7 +9,7 @@
 // Dans la scène : glisser un équipement le déplace ; avec l'outil « Relier », cliquer deux
 // équipements les câble ; cliquer un équipement ouvre ses réglages ici.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { CABLES, DEFAULT_CABLE, MODELS, SYSTEMS, cableSummary, formatSpeed, modelsOfType } from '../sim/catalog.mjs';
 import { diagnose } from '../sim/diagnostic.mjs';
 import * as B from '../sim/builder.mjs';
@@ -114,11 +114,14 @@ export function initEditorPanel(app, slot = document.getElementById('editor')) {
   const nameOf = (id) => { const def = draft() && draft().devices.find((d) => d.id === id); return def ? def.name : id; };
   const fail = (error) => toast(error.text ? localize(error.text) : error.message, { kind: 'error' });
 
-  /** Charge le brouillon dans la simulation (la scène et les autres panneaux suivent). */
+  /**
+   * Charge le brouillon dans la simulation (la scène et les autres panneaux suivent). C'est une
+   * modification du réseau affiché : « scenario:changed » et sa différence, la scène ne refait que ce qui a changé.
+   */
   async function show(scenario) {
     committing += 1;
     try {
-      await sim.loadScenario(scenario);
+      await (sim.updateScenario ? sim.updateScenario(scenario) : sim.loadScenario(scenario));
       // La sélection est rétablie sans compter comme un clic (outil « Relier »).
       if (!linking && selected && scenario.devices.some((d) => d.id === selected) && app.selection) {
         reselecting = true;
@@ -440,7 +443,7 @@ export function initEditorPanel(app, slot = document.getElementById('editor')) {
     if (selected !== event.id) { selected = event.id; paint(); }
   });
 
-  sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => {
+  onScenario(sim, ({ scenario }) => {
     if (!history) { paint(); return; } // le bouton « Modifier le scénario affiché » suit le scénario
     if (committing) return;
     if (scenario.id === history.present.id) {

@@ -1,7 +1,7 @@
 // Les paquets en route, pour les dessiner sur le plan 2D (comme la simulation de Packet Tracer) :
 // on écoute les mêmes évènements que la scène 3D, et la position suit l'horloge simulée.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { packetColor } from './packetStyles.mjs';
 
 export function createTraffic(sim) {
@@ -19,7 +19,7 @@ export function createTraffic(sim) {
   });
   sim.on(Topics.PACKET_DROP, (event) => { const flight = flights.get(event.tx); if (flight) flight.lost = true; });
   sim.on(Topics.RESET, clear);
-  sim.on(Topics.SCENARIO_LOADED, clear);
+  onScenario(sim, clear);
   return {
     /** Paquets visibles maintenant, avec `t` de 0 (départ) à 1 (arrivée). */
     packets() {

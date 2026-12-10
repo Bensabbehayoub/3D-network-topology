@@ -7,6 +7,7 @@
 //   sim.execute('play'); sim.tick(1500);
 
 import { Topics, HOP_DURATION, note } from './events.mjs';
+import { diffScenario } from './scenarioDiff.mjs';
 
 const STATES = { READY: 'ready', PLAYING: 'playing', PAUSED: 'paused', FINISHED: 'finished' };
 
@@ -121,6 +122,14 @@ export function createMockSimulation(script = DEFAULT_SCRIPT) {
       sim.scenario = scenario;
       sim.execute('reset');
       emit(Topics.SCENARIO_LOADED, { scenario });
+      return scenario;
+    },
+    async updateScenario(scenario) {
+      const previous = sim.scenario;
+      if (!previous) return sim.loadScenario(scenario);
+      sim.scenario = scenario;
+      sim.execute('reset');
+      emit(Topics.SCENARIO_CHANGED, { scenario, previous, diff: diffScenario(previous, scenario) });
       return scenario;
     },
     text(key) { return MOCK_TEXTS[key] || null; },

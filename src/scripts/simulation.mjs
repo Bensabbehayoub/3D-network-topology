@@ -5,6 +5,7 @@
 //   const sim = createSimulation();
 //   await sim.loadScenarioFromUrl('scenarios/ping.json');
 //   sim.on('packet:send', (event) => …);   // s'abonner (patron Observer)
+//   await sim.updateScenario(modifié);      // le même réseau, modifié : « scenario:changed » + différence
 //   sim.execute('play');                    // commander (patron Command)
 //   sim.tick(dtMs);                         // à chaque image
 
@@ -14,6 +15,7 @@ import { createCommands } from './sim/commands.mjs';
 import { ProtocolRegistry } from './sim/registry.mjs';
 import { fetchScenario, validateScenario } from './sim/scenario.mjs';
 import { EventBus } from './sim/eventBus.mjs';
+import { diffScenario } from './sim/scenarioDiff.mjs';
 import { Network, CORE_TEXTS } from './sim/network.mjs';
 import { loadDeviceTypes } from './sim/network.mjs';
 
@@ -69,6 +71,26 @@ export function createSimulation() {
       customSteps = null;
       engine.reset();
       bus.emit(Topics.SCENARIO_LOADED, { scenario });
+      return scenario;
+    },
+
+    /**
+     * Modifie le réseau affiché (geste du laboratoire, éditeur, console, correction) : comme
+     * loadScenario, mais publie SCENARIO_CHANGED avec la différence (sim/scenarioDiff.mjs) pour que
+     * la scène ne refasse que ce qui a changé. Sans réseau affiché, c'est un chargement.
+     */
+    async updateScenario(scenario) {
+      const previous = sim.scenario;
+      if (!previous) return sim.loadScenario(scenario);
+      const { ok, errors } = validateScenario(scenario);
+      if (!ok) throw new Error('Scénario invalide :\n- ' + errors.join('\n- '));
+      await registry.load(scenario.protocols || []);
+      deviceTypes = await loadDeviceTypes(scenario.devices.map((device) => device.type), registry);
+      const diff = diffScenario(previous, scenario);
+      sim.scenario = scenario;
+      customSteps = null;
+      engine.reset(); // le réseau simulé est reconstruit (tables et caches vides), comme au chargement
+      bus.emit(Topics.SCENARIO_CHANGED, { scenario, previous, diff });
       return scenario;
     },
 

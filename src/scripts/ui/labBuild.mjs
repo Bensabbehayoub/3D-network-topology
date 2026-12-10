@@ -29,7 +29,7 @@ import {
 import { localize, registerStrings, t } from './i18n.mjs';
 import { vibrate } from '../xr/features.mjs';
 import { lookName } from '../render/labLook.mjs';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { toast } from './toast.mjs';
 
 registerStrings({
@@ -469,7 +469,7 @@ export function initLabBuild(app) {
   render.onFrame(tick);
   // Un rechargement (geste réussi, annuler, autre scénario) reconstruit la salle : rien en main
   // ne doit pointer vers un équipement qui n'existe plus.
-  sim.on(Topics.SCENARIO_LOADED, () => {
+  onScenario(sim, () => {
     if (held && held.type === 'device' && !held.isNew && !(held.fixture ? fixtureAt(held.def.id) : deviceDef(held.def.id))) release({ restore: false });
     if (held && held.type === 'device' && !held.isNew) lab.hideDevice(held.def.id, true);
   });

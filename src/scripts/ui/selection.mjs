@@ -4,7 +4,7 @@
 // touché. La souris, le doigt et les manettes VR (src/scripts/xr/controllers.mjs) l'utilisent tous.
 
 import * as THREE from 'three';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 
 /** Déplacement maximal (px) entre l'appui et le relâchement pour compter comme un clic. */
 const CLICK_TOLERANCE = 6;
@@ -75,7 +75,7 @@ export function createSelection(app) {
       }
     },
   };
-  sim.on(Topics.SCENARIO_LOADED, () => selection.select(null));
+  onScenario(sim, () => selection.select(null));
   return selection;
 }
 

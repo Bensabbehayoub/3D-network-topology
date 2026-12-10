@@ -9,7 +9,7 @@
 //      onglet par équipement ouvert. Entrée exécute, Tab complète, « ? » donne l'aide,
 //      ↑ / ↓ parcourent l'historique, Échap réduit la fenêtre.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { createConsole, formatRun } from '../sim/cli.mjs';
 import { modelOf } from '../sim/catalog.mjs';
 import { el } from './dom.mjs';
@@ -75,7 +75,7 @@ export function createTerminals(app) {
     if (render) render.keepCamera = true;
     try {
       if (app.editor && app.editor.active) app.editor.change(() => scenario);
-      else await sim.loadScenario(scenario);
+      else await (sim.updateScenario ? sim.updateScenario(scenario) : sim.loadScenario(scenario));
     } finally {
       if (render) setTimeout(() => { render.keepCamera = previous; }, 0);
     }
@@ -296,7 +296,7 @@ export function createTerminals(app) {
   });
 
   // Un autre scénario : les consoles des équipements qui n'existent plus se ferment.
-  sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => {
+  onScenario(sim, ({ scenario }) => {
     for (const id of [...sessions.keys()]) if (!scenario.devices.some((d) => d.id === id)) close(id);
     paintTabs();
     if (current) paintOutput();

@@ -1,7 +1,7 @@
 // Liste de choix du scénario. Les scénarios disponibles sont décrits dans
 // scenarios/index.json (le catalogue), chargé au démarrage par main.mjs.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { el } from './dom.mjs';
 import { localize, onLangChange, registerStrings, t } from './i18n.mjs';
 import { toast } from './toast.mjs';
@@ -37,7 +37,7 @@ export function initScenarioPicker(app, slot = document.getElementById('scenario
 
   // Un réseau qui ne vient pas du catalogue (éditeur, import) apparaît comme une entrée à part.
   let custom = null;
-  app.sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => {
+  onScenario(app.sim, ({ scenario }) => {
     const entry = entries.find((item) => item.file === `${scenario.id}.json`);
     if (custom) { custom.remove(); custom = null; }
     if (entry) {

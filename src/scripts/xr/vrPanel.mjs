@@ -6,7 +6,7 @@
 // rectangle donne des coordonnées (u, v) : on en déduit le bouton visé.
 
 import * as THREE from 'three';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { formatNote, localize, onLangChange, registerStrings, t } from '../ui/i18n.mjs';
 
 const WIDTH = 1024;
@@ -175,7 +175,7 @@ export function createVRPanel(app, exit) {
     sim.on(Topics.PACKET_SEND, (event) => { if (event.notes[0]) { message = event.notes[0]; draw(); } }),
     sim.on(Topics.NOTE, (event) => { if (event.notes[0]) { message = event.notes[0]; draw(); } }),
     sim.on(Topics.RESET, () => { message = null; detail = null; draw(); }),
-    sim.on(Topics.SCENARIO_LOADED, draw),
+    onScenario(sim, draw),
     sim.on(Topics.SELECT, (event) => { detail = describe(event); draw(); }),
     onLangChange(draw),
   ];

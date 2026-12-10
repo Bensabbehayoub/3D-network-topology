@@ -3,7 +3,7 @@
 // décide quels boutons sont actifs. Raccourcis : Espace, flèche droite, R.
 // En fin de barre, la qualité de l'image (Auto / Basse / Haute) passe par l'API de rendu.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { el } from './dom.mjs';
 import { applyI18n, onLangChange, registerStrings, t } from './i18n.mjs';
 
@@ -104,7 +104,7 @@ export function initControls(app, slot = document.getElementById('controls')) {
   sim.on(Topics.STATE, refresh);
   sim.on(Topics.SPEED, refresh);
   sim.on(Topics.RESET, refresh);
-  sim.on(Topics.SCENARIO_LOADED, refresh);
+  onScenario(sim, refresh);
   sim.on(Topics.CLOCK, refreshClock);
   onLangChange(refresh);
 

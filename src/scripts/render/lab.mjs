@@ -157,7 +157,20 @@ export function createLab(render, sim) {
   // --------------------------------------------------------------- construction
   function clear(group) { while (group.children.length) group.remove(group.children[0]); }
 
-  let mergedMeshes = []; // maillages fusionnés de la construction précédente (à libérer)
+  let mergedMeshes = []; // maillages fusionnés de la coque de la salle (à libérer)
+  // Trois blocs fusionnés à part, pour ne refaire que celui qui change (update) :
+  const shell = new THREE.Group(); // murs, sol, plafond, portes, tableau, étagère, table à dessin
+  shell.name = 'coque';
+  const trays = new THREE.Group(); // chemins de câbles
+  trays.name = 'chemins de câbles';
+  let furnitureMerged = [];
+  let traysMerged = [];
+  let roomKey = null; // dimensions de la salle construite
+  let furnitureKey = null; // ce que décrivent les meubles construits (plan, baies occupées)
+  let fixturesKey = null;
+  let traysKey = null;
+  let shellObstacles = []; // étagère, table à dessin
+  let furnitureObstacles = [];
 
   let board = null; // état de la table à dessin (planBoard.mjs)
   let boardScreen = null;
@@ -201,7 +214,7 @@ export function createLab(render, sim) {
     boardScreen.translateZ(0.022);
     table.add(boardScreen);
     part([width + 0.06, depth + 0.06, 0.03], [0, centre, 0], tilt); // cadre du plateau
-    room.add(table);
+    shell.add(table);
     const hit = new THREE.Mesh(mat('geo:planeHit', () => new THREE.PlaneGeometry(1, 1)), mat('mat:hit', () => new THREE.MeshBasicMaterial({ visible: false })));
     table.updateMatrixWorld(true);
     boardScreen.matrix.decompose(hit.position, hit.quaternion, hit.scale);
@@ -210,7 +223,13 @@ export function createLab(render, sim) {
     hit.scale.set(width, depth, 1);
     hit.userData = { kind: 'planBoard' };
     furnitureHits.add(hit);
-    obstacles.push({ minX: table.position.x - 0.8, maxX: table.position.x + 0.8, minZ: table.position.z - 0.8, maxZ: table.position.z + 0.8 });
+    shellObstacles.push({ minX: table.position.x - 0.8, maxX: table.position.x + 0.8, minZ: table.position.z - 0.8, maxZ: table.position.z + 0.8 });
+    paintBoard();
+  }
+
+  /** La table à dessin relit le réseau modifié (sans refaire la table). */
+  function refreshBoard(scenario) {
+    if (!board || board.loaded !== scenario) board = createBoard(scenario, board && board.applied ? 'Plan installé dans la salle.' : '');
     paintBoard();
   }
 
@@ -228,22 +247,35 @@ export function createLab(render, sim) {
     paintBoard();
   }
 
+  /**
+   * Un autre réseau (scenario:loaded), ou une salle aux dimensions changées : tout est reconstruit.
+   * La salle est faite de trois blocs fusionnés à part (coque, meubles, chemins de câbles) pour
+   * qu'une modification ne refasse que le sien (update, plus bas).
+   */
   function build(scenario) {
-    for (const mesh of mergedMeshes) mesh.geometry.dispose();
+    for (const mesh of [...mergedMeshes, ...furnitureMerged, ...traysMerged]) mesh.geometry.dispose();
     mergedMeshes = [];
+    furnitureMerged = [];
+    traysMerged = [];
+    furnitureKey = null;
+    fixturesKey = null;
+    traysKey = null;
     clear(room);
+    clear(shell);
     clear(furniture);
     clear(fixtures);
     clear(shelf);
     clear(furnitureHits);
-    room.add(furniture, shelf, furnitureHits, fixtures, ghost);
-    obstacles = [];
+    clear(trays);
+    room.add(shell, furniture, furnitureHits, fixtures, trays, ghost);
+    shell.add(shelf);
+    shellObstacles = [];
     const devices = (scenario && scenario.devices) || [];
     layout = layoutOf(scenario);
     bounds = { ...layout.room };
+    roomKey = JSON.stringify(layout.room);
     // Chaque équipement sur son meuble (avant de tracer les chemins de câbles : ils suivent les prises).
     placeDevices(devices);
-    placeFixtures();
     const width = bounds.maxX - bounds.minX;
     const depth = bounds.maxZ - bounds.minZ;
     const cx = (bounds.minX + bounds.maxX) / 2;
@@ -258,7 +290,7 @@ export function createLab(render, sim) {
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(cx, 0, cz);
     floor.userData.kind = 'floor';
-    room.add(floor);
+    shell.add(floor);
 
     // Murs peints (une face, vers l'intérieur), bandeau bleu, plinthes et prises réseau.
     const stripeMat = mat('mat:stripe', () => standard(0x0ea5e9, { roughness: 0.6 }));
@@ -282,20 +314,20 @@ export function createLab(render, sim) {
       mesh.position.set(wall.x, ROOM_HEIGHT / 2, wall.z);
       mesh.rotation.y = wall.ry;
       mesh.receiveShadow = true;
-      room.add(mesh);
+      shell.add(mesh);
       for (const part of stripSegments(wall.w, opening)) {
         const stripe = new THREE.Mesh(new THREE.PlaneGeometry(part.w, 0.12), stripeMat);
         stripe.position.set(wall.x, 1.1, wall.z);
         stripe.rotation.y = wall.ry;
         stripe.translateZ(0.005);
         stripe.translateX(part.x);
-        room.add(stripe);
+        shell.add(stripe);
         const plinth = new THREE.Mesh(new THREE.BoxGeometry(part.w, 0.08, 0.015), plinthMat);
         plinth.position.set(wall.x, 0.04, wall.z);
         plinth.rotation.y = wall.ry;
         plinth.translateZ(0.008);
         plinth.translateX(part.x);
-        room.add(plinth);
+        shell.add(plinth);
       }
       // Prises réseau murales tous les 2,4 m (pas sur le mur de l'étagère, index 3).
       if (index === 3) return;
@@ -306,7 +338,7 @@ export function createLab(render, sim) {
         outlet.position.set(wall.x, 0.32, wall.z);
         outlet.rotation.y = wall.ry;
         outlet.translateX(t);
-        room.add(outlet);
+        shell.add(outlet);
       }
     });
 
@@ -314,12 +346,12 @@ export function createLab(render, sim) {
     const door = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.15), mat('mat:door', () => standard(0x334155, { metalness: 0.3 })));
     door.position.set(cx, 1.075, bounds.maxZ - 0.01);
     door.rotation.y = Math.PI;
-    room.add(door);
+    shell.add(door);
     const doorFrame = mat('mat:doorFrame', () => standard(0x94a3b8, { metalness: 0.5, roughness: 0.4 }));
     const piece = (size, x, y, z) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), doorFrame);
       mesh.position.set(x, y, z);
-      room.add(mesh);
+      shell.add(mesh);
     };
     for (const dx of [-0.58, 0.58]) piece([0.06, 2.2, 0.06], cx + dx, 1.1, bounds.maxZ - 0.02); // huisserie
     piece([1.22, 0.06, 0.06], cx, 2.18, bounds.maxZ - 0.02);
@@ -327,24 +359,24 @@ export function createLab(render, sim) {
     const exit = exitSign();
     exit.position.set(cx, 2.36, bounds.maxZ - 0.04);
     exit.rotation.y = Math.PI;
-    room.add(exit);
+    shell.add(exit);
     const fire = extinguisher();
     fire.position.set(cx + 1.3, 0, bounds.maxZ - 0.01);
     fire.rotation.y = Math.PI;
-    room.add(fire);
+    shell.add(fire);
     const annexSign = textPanel(1.5, 0.28, (g, w, h) => {
       g.fillStyle = '#064e3b'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#ecfdf5'; g.font = `bold ${Math.round(h * 0.42)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('ÉQUIPEMENTS ▸', w / 2, h / 2);
     });
     annexSign.position.set(annexDoor.x, DOOR_OPENING.height + 0.25, bounds.minZ + 0.02);
-    room.add(annexSign);
+    shell.add(annexSign);
 
     // Fenêtre sur le mur de gauche (côté -x) : un peu de ciel et de lumière du jour.
     const pane = windowUnit(Math.min(2.6, depth * 0.35), 1.25);
     pane.position.set(bounds.minX + 0.01, 1.88, cz); // au-dessus du bandeau bleu
     pane.rotation.y = Math.PI / 2;
-    room.add(pane);
+    shell.add(pane);
     const sign = textPanel(1.8, 0.32, (g, w, h) => {
       g.fillStyle = '#0f172a'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#38bdf8'; g.font = `bold ${Math.round(h * 0.45)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -352,7 +384,7 @@ export function createLab(render, sim) {
     });
     sign.position.set(cx, 2.78, bounds.maxZ - 0.02);
     sign.rotation.y = Math.PI;
-    room.add(sign);
+    shell.add(sign);
 
     // Plafond, dalles lumineuses et deux lampes
     const ceilingMap = ceilingTexture().clone();
@@ -361,7 +393,7 @@ export function createLab(render, sim) {
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ map: ceilingMap, roughness: 0.9 }));
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(cx, ROOM_HEIGHT, cz);
-    room.add(ceiling);
+    shell.add(ceiling);
     // Dalle tournée vers le bas : comme le plafond, elle disparaît vue de dessus (survol).
     const panelGeo = mat('geo:panel', () => new THREE.PlaneGeometry(1.2, 0.6).rotateX(Math.PI / 2));
     const panelMat = mat('mat:panel', () => new THREE.MeshBasicMaterial({ color: 0xf1f5ff, toneMapped: false }));
@@ -369,7 +401,7 @@ export function createLab(render, sim) {
       for (let z = bounds.minZ + 2; z < bounds.maxZ - 1; z += 3) {
         const light = new THREE.Mesh(panelGeo, panelMat);
         light.position.set(x, ROOM_HEIGHT - 0.02, z);
-        room.add(light);
+        shell.add(light);
       }
     }
     for (const dx of [-0.25, 0.25]) {
@@ -377,10 +409,79 @@ export function createLab(render, sim) {
       // plafond) et du « soleil » qui porte les ombres (scene.mjs, ambiance « lab »).
       const lamp = new THREE.PointLight(0xfff7ed, 1.5, Math.max(width, depth) * 1.5, 1);
       lamp.position.set(cx + dx * width, ROOM_HEIGHT - 0.4, cz);
-      room.add(lamp);
+      shell.add(lamp);
     }
 
-    // Meubles du plan : baies (une plaque d'obturation sur chaque U libre), postes de travail, tables.
+    // Tableau blanc (mur du fond, côté -z) : titre et consigne du scénario
+    poster = textPanel(3.2, 1.6, () => {}, { pixels: 1024 });
+    poster.userData.keep = true; // redessiné à chaque étape : pas fusionné
+    poster.position.set(cx, 1.75, bounds.minZ + 0.02);
+    shell.add(poster);
+    paintPoster();
+    const board = whiteboardFrame(3.2, 1.6);
+    board.position.set(cx, 1.75, bounds.minZ + 0.02);
+    shell.add(board);
+    const clock = wallClock();
+    clock.position.set(cx + 2.3, 2.6, bounds.minZ + 0.005);
+    shell.add(clock);
+
+    buildPlanTable(scenario);
+    buildShelf();
+    // Des milliers de pièces fixes deviennent une centaine de maillages (un par matériau).
+    mergedMeshes = mergeStatic(shell);
+    refreshContents(devices);
+    placeAnnex(); // l'aile des équipements suit le passage (le labo peut avoir changé de taille)
+    for (const fn of buildListeners) fn();
+  }
+
+  /**
+   * Le réseau affiché est modifié (scenario:changed, patron Observer à grain fin) : la coque de la
+   * salle et l'étagère restent ; seuls les meubles, les accessoires et les chemins de câbles qui ont
+   * changé sont refaits, et la table à dessin relit le réseau. Une salle d'autres dimensions : build().
+   */
+  function update(scenario) {
+    const next = layoutOf(scenario);
+    if (JSON.stringify(next.room) !== roomKey) { build(scenario); return; }
+    layout = next;
+    const devices = (scenario && scenario.devices) || [];
+    placeDevices(devices);
+    refreshBoard(scenario);
+    refreshContents(devices);
+  }
+
+  /** Ce dont dépend le modèle d'une baie : les emplacements occupés (et s'ils portent une tablette). */
+  function rackOccupancy(item, devices) {
+    return contentsOf(layout, item.id).map((entry) => {
+      const def = occupantOf(entry, devices); // un équipement, ou un accessoire passif
+      return [entry.slot, entry.slot + (def ? unitsOf(def) : 1) - 1, !!(def && needsTray(def))];
+    });
+  }
+
+  /** Meubles, accessoires et chemins de câbles : chacun n'est refait que si ce qui le décrit a changé. */
+  function refreshContents(devices) {
+    const furnitureNow = JSON.stringify(layout.furniture.map((item) => [item, FURNITURE[item.kind].kind === 'rack' ? rackOccupancy(item, devices) : null]));
+    if (furnitureNow !== furnitureKey) { furnitureKey = furnitureNow; buildFurniture(devices); }
+    const fixturesNow = JSON.stringify((layout.fixtures || []).map((fixture) => [fixture, mountPose(layout, fixture)]));
+    if (fixturesNow !== fixturesKey) { fixturesKey = fixturesNow; clear(fixtures); placeFixtures(); }
+    // Chemins de câbles : là où passent les câbles (tracés en mode « tray » par le rendu).
+    const lines = render.cableTrays ? render.cableTrays() : [];
+    const traysNow = JSON.stringify(lines);
+    if (traysNow !== traysKey) {
+      traysKey = traysNow;
+      for (const mesh of traysMerged) mesh.geometry.dispose();
+      clear(trays);
+      if (lines.length) trays.add(cableTrays(lines, (x, z) => [x * LAB_SCALE, z * LAB_SCALE], TRAY_HEIGHT, ROOM_HEIGHT));
+      traysMerged = mergeStatic(trays);
+    }
+    obstacles = [...shellObstacles, ...furnitureObstacles];
+  }
+
+  /** Meubles du plan : baies (une plaque d'obturation sur chaque U libre), postes de travail, tables. */
+  function buildFurniture(devices) {
+    for (const mesh of furnitureMerged) mesh.geometry.dispose();
+    clear(furniture);
+    for (const hit of [...furnitureHits.children]) if (hit.userData.kind === 'furniture') furnitureHits.remove(hit);
+    furnitureObstacles = [];
     for (const item of layout.furniture) {
       const group = furnitureModel(item, devices);
       group.position.set(item.x, 0, item.z);
@@ -390,7 +491,7 @@ export function createLab(render, sim) {
       group.userData.layoutId = item.id;
       furniture.add(group);
       const box = footprint(item);
-      obstacles.push(box);
+      furnitureObstacles.push(box);
       // Volume invisible que le viseur touche (pour viser une baie, un emplacement, un bureau).
       const spec = FURNITURE[item.kind];
       const height = spec.kind === 'rack' ? spec.height : DESK_TOP + 0.05;
@@ -400,33 +501,7 @@ export function createLab(render, sim) {
       hit.userData = { kind: 'furniture', id: item.id, furniture: item.kind };
       furnitureHits.add(hit);
     }
-
-    // Tableau blanc (mur du fond, côté -z) : titre et consigne du scénario
-    poster = textPanel(3.2, 1.6, () => {}, { pixels: 1024 });
-    poster.userData.keep = true; // redessiné à chaque étape : pas fusionné
-    poster.position.set(cx, 1.75, bounds.minZ + 0.02);
-    room.add(poster);
-    paintPoster();
-    const board = whiteboardFrame(3.2, 1.6);
-    board.position.set(cx, 1.75, bounds.minZ + 0.02);
-    room.add(board);
-    const clock = wallClock();
-    clock.position.set(cx + 2.3, 2.6, bounds.minZ + 0.005);
-    room.add(clock);
-
-    buildPlanTable(scenario);
-
-    // Chemins de câbles : là où passent les câbles (tracés en mode « tray » par le rendu).
-    if (render.cableTrays) {
-      const trays = cableTrays(render.cableTrays(), (x, z) => [x * LAB_SCALE, z * LAB_SCALE], TRAY_HEIGHT, ROOM_HEIGHT);
-      room.add(trays);
-    }
-
-    buildShelf();
-    // Des milliers de pièces fixes deviennent une centaine de maillages (un par matériau).
-    mergedMeshes = mergeStatic(room);
-    placeAnnex(); // l'aile des équipements suit le passage (le labo peut avoir changé de taille)
-    for (const fn of buildListeners) fn();
+    furnitureMerged = mergeStatic(furniture);
   }
 
   /**
@@ -506,17 +581,14 @@ export function createLab(render, sim) {
     head.position.set(0, top + 0.16, 0.02);
     frame.add(head);
     castShadows(frame);
-    obstacles.push({ minX: x - 0.3, maxX: bounds.maxX, minZ: cz - length / 2, maxZ: cz + length / 2 });
+    shellObstacles.push({ minX: x - 0.3, maxX: bounds.maxX, minZ: cz - length / 2, maxZ: cz + length / 2 });
   }
 
   /** Modèle 3D d'un meuble du plan (baie avec ses plaques d'obturation, bureau, table). */
   function furnitureModel(item, devices) {
     const spec = FURNITURE[item.kind];
     if (spec.kind === 'rack') {
-      const occupied = contentsOf(layout, item.id).map((entry) => {
-        const def = occupantOf(entry, devices); // un équipement, ou un accessoire passif
-        return [entry.slot, entry.slot + (def ? unitsOf(def) : 1) - 1, !!(def && needsTray(def))];
-      });
+      const occupied = rackOccupancy(item, devices);
       const number = layout.furniture.filter((f) => FURNITURE[f.kind].kind === 'rack').indexOf(item) + 1;
       return rackCabinet({ ...spec, unit: RACK_UNIT, occupied, name: number > 0 ? `BAIE ${number}` : 'BAIE' }).group;
     }
@@ -1251,16 +1323,19 @@ export function createLab(render, sim) {
   }
 
   render.onFrame(step);
-  sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => {
+  const rebuild = (refresh) => ({ scenario }) => {
     if (!active) return;
     const keep = { x: position.x, z: position.z };
-    build(scenario);
+    refresh(scenario);
     placeWorld();
     // Steve reste où il est (dans la salle éventuellement agrandie).
     position.set(keep.x, EYE_HEIGHT, keep.z);
     position.copy(collide(position));
     if (mode === 'overview' && !render.keepCamera) setMode('overview');
-  });
+  };
+  sim.on(Topics.SCENARIO_LOADED, rebuild(build));
+  // Modification du réseau affiché : seulement la différence (meubles, accessoires, chemins de câbles).
+  sim.on(Topics.SCENARIO_CHANGED, rebuild(update));
 
   return {
     enter,

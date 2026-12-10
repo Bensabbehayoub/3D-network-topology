@@ -51,8 +51,13 @@ Si le navigateur refuse le stockage (navigation privée), un message invite à e
 Chaque opération de `builder.mjs` reçoit un brouillon et en **retourne une copie** modifiée :
 l'historique n'est qu'une liste de versions, et tout se teste sans navigateur. Une opération
 impossible lève une `BuildError` dont le message existe en français et en anglais. Après
-chaque modification, l'éditeur recharge le brouillon dans la simulation : la scène, le
-diagnostic et la fiche technique suivent sans code supplémentaire.
+chaque modification, l'éditeur passe le brouillon à la simulation (`sim.updateScenario`) : la scène, le
+diagnostic et la fiche technique suivent sans code supplémentaire. C'est une modification du réseau
+affiché, pas un nouveau chargement : la simulation publie `scenario:changed` avec la différence
+(`src/scripts/sim/scenarioDiff.mjs`), et la scène 3D ne refait que les équipements, câbles, meubles et
+chemins de câbles concernés (la salle, l'étagère et les autres meubles restent tels quels). Poser un meuble
+ou installer un équipement ne fige donc plus l'image : environ 0,1 s au lieu d'environ 1 s, et 3 ou 4
+matériaux neufs au lieu de 90 (mesures du 10 déc. 2026, Chrome sans fenêtre, scénario Ping).
 
 Garde-fou : une boucle de câbles entre switchs ferait tourner les diffusions sans fin. Le
 switch arrête une trame qui a déjà traversé plus de 2 × (nombre de switchs) + 2 switchs et

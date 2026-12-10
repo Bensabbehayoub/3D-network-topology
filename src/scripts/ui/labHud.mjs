@@ -12,7 +12,7 @@
 // brancher : labBuild.mjs) · F prendre / reposer · R tourner un meuble · E console ·
 // V survol / marche · B construire · G salle des équipements (ou la porte verte) · Échap libérer la souris · L mode classique / retour au labo.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { MODELS, CABLES, cableSummary, modelOf, systemOf } from '../sim/catalog.mjs';
 import { equipmentOf, simCableOf, CABLE_REELS } from '../render/equipment/catalog.mjs';
 import { labEquivalentOf, isFixture, lookName } from '../render/labLook.mjs';
@@ -470,7 +470,7 @@ export function initLabHud(app) {
   lab.onNotice((code) => toast(t(`lab.notice.${code}`)));
   lab.onRoom(() => { paintRoom(); paintCard(lab.target); });
   paintMode(lab.active ? lab.mode : null); // libellé du bouton dès l'ouverture (mode classique avec ?classique)
-  sim.on(Topics.SCENARIO_LOADED, paintPoster);
+  onScenario(sim, paintPoster);
   onLangChange(() => {
     paintMode(lab.active ? lab.mode : null);
     resume.textContent = t('lab.resume');
@@ -484,7 +484,7 @@ export function initLabHud(app) {
   if (!params.has('classique') && !params.has('classic')) {
     const open = () => { if (!lab.active) { lab.enter(); paintPoster(); } };
     if (sim.scenario) open();
-    else { const off = sim.on(Topics.SCENARIO_LOADED, () => { off(); open(); }); }
+    else { const off = onScenario(sim, () => { off(); open(); }); }
   }
   paintPoster();
   return { hud, act, addFromCatalog, pickCable, get build() { return build; } };

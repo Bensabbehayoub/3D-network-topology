@@ -271,7 +271,8 @@ vise pas directement : les visées de la VR et du laboratoire n'ont pas de camé
 | câbles retracés seulement quand un équipement bouge ; lueur = un tube par câble ; charge recalculée toutes les 150 ms | `links.mjs`, `linkLoad.mjs` |
 | densité de pixels plafonnée (1,5 en qualité basse, 2 en haute) | `scene.mjs`, `quality.mjs` |
 | ombres portées seulement en qualité haute, carte recalculée quand la scène bouge (et toutes les 500 ms) | `scene.mjs`, `index-render.mjs` |
-| ombres de contact : un plan et une texture partagés | `contactShadow.mjs` |
+| ombres de contact : un plan, une texture et un matériau par opacité, partagés | `contactShadow.mjs` |
+| une modification du réseau (`scenario:changed`) ne refait que la différence : équipements dont le modèle change (`modelKey`), câbles retirés ou rebranchés, meubles si le plan ou l'occupation des baies change, chemins de câbles si leur tracé change ; la coque de la salle et l'étagère restent. Un câble dont les deux bouts n'ont pas bougé garde sa géométrie | `scenarioDiff.mjs`, `index-render.mjs`, `lab.mjs`, `linkLoad.mjs` |
 | nombre de paquets affichés plafonné (16 sur écran tactile, 48 ailleurs) | `index-render.mjs` (`maxPackets`) |
 | étiquettes = une texture par étiquette, redessinée seulement si le texte change | `labels.mjs` |
 | horloge de l'image bornée à 100 ms (onglet revenu d'arrière-plan) | `index-render.mjs` |

@@ -8,7 +8,8 @@
 
 /** Sujets publiés sur le bus. La charge utile de chacun est décrite à droite. */
 export const Topics = Object.freeze({
-  SCENARIO_LOADED: 'scenario:loaded', // { scenario }
+  SCENARIO_LOADED: 'scenario:loaded', // { scenario }                     un autre réseau est ouvert : tout est reconstruit
+  SCENARIO_CHANGED: 'scenario:changed', // { scenario, previous, diff }    le réseau affiché est modifié (sim/scenarioDiff.mjs)
   RESET: 'sim:reset',                 // {}
   STATE: 'state:changed',             // { state, previous }
   SPEED: 'speed:changed',             // { speed }
@@ -22,6 +23,18 @@ export const Topics = Object.freeze({
   FINISHED: 'sim:finished',           // { now }
   SELECT: 'ui:select',                // { kind: 'device' | 'packet' | null, id?, packet? }   publié par l'interface
 });
+
+/**
+ * S'abonne aux deux sujets du réseau affiché (un autre réseau ouvert, ou le même modifié) : pour
+ * les abonnés qui refont tout de toute façon (panneaux de l'interface, peu coûteux). Les abonnés
+ * coûteux (scène 3D, salle du laboratoire) écoutent SCENARIO_CHANGED à part et ne refont que la
+ * différence. `source` : la simulation, ou tout objet qui offre on(topic, listener).
+ * @returns {Function} désabonnement des deux sujets
+ */
+export function onScenario(source, listener) {
+  const offs = [source.on(Topics.SCENARIO_LOADED, listener), source.on(Topics.SCENARIO_CHANGED, listener)];
+  return () => { for (const off of offs) if (typeof off === 'function') off(); };
+}
 
 /** Les neuf familles de paquets affichées (une couleur chacune, voir packetStyles.mjs). */
 export const PROTOCOL_IDS = Object.freeze([

@@ -5,7 +5,7 @@
 // atteints, par la console, l'éditeur ou un échange réussi), trois indices de plus en plus
 // précis et, une fois la mission réussie, l'explication « Pourquoi ? ».
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { MISSIONS, createPingTracker, evaluateMission, missionScenario } from '../sim/missions.mjs';
 import { el } from './dom.mjs';
 import { localize, onLangChange, registerStrings, t } from './i18n.mjs';
@@ -73,7 +73,7 @@ export function initMissions(app, slot = document.getElementById('missions')) {
   }
   // Vérification régulière et après chaque évènement utile (sans recalculer à chaque paquet).
   const soon = () => { clearTimeout(checking); checking = setTimeout(check, 120); };
-  sim.on(Topics.SCENARIO_LOADED, soon);
+  onScenario(sim, soon);
   sim.on(Topics.FINISHED, soon);
   sim.on(Topics.PACKET_RECEIVE, (event) => { if (current && event.packet && event.packet.icmp) soon(); });
   if (app.terminals) app.terminals.onChange(soon);
