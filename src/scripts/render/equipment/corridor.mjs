@@ -5,6 +5,7 @@
 // Ce module ne fait que la 3D (repère de l'aile, voir rooms.mjs : origine au milieu du passage du labo, couloir vers -z).
 
 import * as THREE from 'three';
+import { lampAnchor } from '../lightRig.mjs';
 import { shared, standard, GEO, canvasTexture, FONT } from '../deviceModels.mjs';
 import { wallGeometry, stripSegments, DOOR_OPENING } from '../wallOpening.mjs';
 import { floorTexture, wallTexture, ceilingTexture, extinguisher, exitSign } from '../labFurniture.mjs';
@@ -111,7 +112,7 @@ export function createCorridor() {
     add(light);
   }
   for (let z = -L / 6; z > -L; z -= L / 3) { // trois lampes pour tout le couloir (le reste vient de l'environnement)
-    const lamp = new THREE.PointLight(0xe9f3ff, 1.1, L / 2.5, 1);
+    const lamp = lampAnchor(0xe9f3ff, 1.1, L / 2.5, 1); // repère : la lumière vient de lightRig.mjs
     lamp.position.set(0, H - 0.4, z);
     add(lamp);
   }

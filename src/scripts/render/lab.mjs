@@ -23,6 +23,7 @@
 // l'extérieur (survol), ils disparaissent d'eux-mêmes, sans calcul supplémentaire.
 
 import * as THREE from 'three';
+import { lampAnchor } from './lightRig.mjs';
 import { Topics } from '../sim/events.mjs';
 import { MODELS, CABLES, modelsOfType } from '../sim/catalog.mjs';
 import { cableColor } from './cableRoute.mjs';
@@ -407,7 +408,7 @@ export function createLab(render, sim) {
     for (const dx of [-0.25, 0.25]) {
       // Simple touche chaude : l'essentiel de la lumière vient de l'environnement (dalles du
       // plafond) et du « soleil » qui porte les ombres (scene.mjs, ambiance « lab »).
-      const lamp = new THREE.PointLight(0xfff7ed, 1.5, Math.max(width, depth) * 1.5, 1);
+      const lamp = lampAnchor(0xfff7ed, 1.5, Math.max(width, depth) * 1.5, 1); // repère : la lumière vient de lightRig.mjs
       lamp.position.set(cx + dx * width, ROOM_HEIGHT - 0.4, cz);
       shell.add(lamp);
     }
@@ -432,6 +433,7 @@ export function createLab(render, sim) {
     refreshContents(devices);
     placeAnnex(); // l'aile des équipements suit le passage (le labo peut avoir changé de taille)
     for (const fn of buildListeners) fn();
+    render.precompile?.(room); // toute la salle, y compris ce qui est derrière Steve (pipelines.mjs)
   }
 
   /**
@@ -1009,10 +1011,16 @@ export function createLab(render, sim) {
         notify: (code, detail) => { for (const fn of listeners.notice) fn(code, detail); },
         // Salle du mobilier : les mêmes meubles que ceux du labo (une baie neuve, sans équipement).
         furnitureModel: (kind) => furnitureModel({ id: 'apercu', kind, x: 0, z: 0, rot: 0 }, []),
-        onRoomBuilt: (id, made) => render.surveillance?.installRoom(id, made),
+        onRoomBuilt: (id, made) => {
+          render.surveillance?.installRoom(id, made);
+          // Salle construite en arrière-plan, encore cachée : ses programmes de dessin et ses tampons sont préparés
+          // tout de suite, Steve y entre ensuite sans que l'image se fige (pipelines.mjs).
+          render.precompile?.(made.group);
+        },
         onRoomDisposed: (id) => render.surveillance?.unbindRoom(id),
       });
       placeAnnex();
+      render.precompile?.(annex.corridorGroup);
       render.surveillance?.attachAnnex(annex);
       if (!remote) annex.prebuild();
     }

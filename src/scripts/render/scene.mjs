@@ -12,6 +12,7 @@
 //   - glisser : tourner — molette ou pincement : zoomer — clic droit ou deux doigts : déplacer.
 
 import * as THREE from 'three';
+import { asyncPipelines } from './pipelines.mjs';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.mjs';
 import { readQualitySetting, storeQualitySetting, resolveQuality, qualityPreset } from './quality.mjs';
 import { environmentPixels, AMBIENCES } from './environment.mjs';
@@ -46,6 +47,9 @@ export async function createScene(container) {
     renderer.dispose();
     throw new WebGPUUnavailableError('init');
   }
+  // Programmes de dessin préparés en arrière-plan (createRenderPipelineAsync) : un matériau neuf ne fige
+  // plus l'image le temps que Chrome le traduise pour la carte graphique (pipelines.mjs).
+  asyncPipelines(renderer);
   const backend = 'webgpu';
   console.info('[rendu] moteur : WebGPU');
   const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);

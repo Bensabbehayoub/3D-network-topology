@@ -11,6 +11,7 @@
 // Tout ce qui est fixe est fusionné (mergeStatic, mergeInstances) : une salle compte une centaine d'appels de dessin.
 
 import * as THREE from 'three';
+import { lampAnchor } from '../lightRig.mjs';
 import { shared, standard, GEO, canvasTexture, FONT } from '../deviceModels.mjs';
 import { wallGeometry, stripSegments, DOOR_OPENING } from '../wallOpening.mjs';
 import { cableTrays, floorTexture, wallTexture, ceilingTexture, extinguisher, exitSign, wallClock, wallOutlet, cableCoil } from '../labFurniture.mjs';
@@ -414,7 +415,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
   }
   for (const x of [cx - width / 4, cx + width / 4]) {
     // Touche chaude : l'essentiel de la lumière vient de l'environnement et du « soleil » qui porte les ombres.
-    const lamp = new THREE.PointLight(0xe9f3ff, 1.3, Math.max(width, depth) * 1.2, 1);
+    const lamp = lampAnchor(0xe9f3ff, 1.3, Math.max(width, depth) * 1.2, 1); // repère : la lumière vient de lightRig.mjs
     lamp.position.set(x, H - 0.5, cz);
     add(lamp);
   }

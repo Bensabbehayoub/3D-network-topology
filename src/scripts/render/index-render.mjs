@@ -15,6 +15,8 @@ import { createLabel, updateLabel, resizeLabel } from './labels.mjs';
 import { packetStyle, packetColor, legend } from './packetStyles.mjs';
 import { baseMac } from '../sim/addr.mjs';
 import { addContactShadow, castShadows } from './contactShadow.mjs';
+import { createLightRig } from './lightRig.mjs';
+import { precompile } from './pipelines.mjs';
 
 export { RENDER_API };
 
@@ -97,6 +99,10 @@ export async function initRender({ container, sim }) {
     // Le panneau CCTV opaque remplit le canevas ; sa passe remplace l'image masquée, sans arrêter la simulation.
     if (!render.surveillance?.panel?.coversScene) renderer.render(scene, camera);
   });
+  // Éclairage stable (lightRig.mjs) : toujours le même nombre de lampes, posées sur les repères du décor
+  // les plus proches de la caméra ; changer de salle ne recompile aucun matériau.
+  const lightRig = createLightRig(scene);
+  const viewer = new THREE.Vector3();
   const ringGeometry = new THREE.RingGeometry(1.05, 1.25, 40);
   ringGeometry.rotateX(-Math.PI / 2);
   // Anneaux de sélection : un matériau par rang (premier, second équipement choisi), partagé par tous.
@@ -574,6 +580,8 @@ export async function initRender({ container, sim }) {
       // Vue à la première personne (laboratoire) : la caméra est pilotée par src/scripts/render/lab.mjs.
       if (!render.isPresenting() && !render.manualCamera) controls.update();
       trackShadows(dt);
+      (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(viewer);
+      lightRig.update(viewer);
       draw();
       for (const callback of afterFrameCallbacks) callback();
     },
@@ -588,6 +596,13 @@ export async function initRender({ container, sim }) {
     grid: stage.grid,
     /** Cadre la caméra de survol sur une boîte (coordonnées de la scène). */
     frameBox: (box) => stage.frame(box),
+    /**
+     * Prépare en arrière-plan (renderer.compileAsync) les programmes de dessin et les tampons d'un
+     * groupe, même caché : une salle tout juste construite s'affiche ensuite sans figer l'image (pipelines.mjs).
+     */
+    precompile: (object) => precompile(renderer, object, camera, scene),
+    /** Lampes ponctuelles de la scène (lightRig.mjs). */
+    lightRig,
     /** Nouveau modèle 3D d'un équipement (GLB ou forme simple), hors topologie. */
     createDeviceModel: (def) => factory.create(def),
     /** Qualité : { setting: 'auto'|'low'|'high', level et auto: 'low'|'high' } (quality.mjs). */
