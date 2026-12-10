@@ -838,7 +838,9 @@ export function createLab(render, sim) {
       ghost.add(model);
       ghostKey = key;
     }
-    const onTop = spec.type === 'device';
+    // Équipement en baie : visible à travers la plaque d'obturation. Sur un bureau ou une table (onTop: false), caché
+    // par ce qui est devant, y compris l'objet tenu.
+    const onTop = spec.type === 'device' && spec.onTop !== false;
     const tint = spec.ok ? (onTop ? ghostMaterials.okOnTop : ghostMaterials.ok) : (onTop ? ghostMaterials.badOnTop : ghostMaterials.bad);
     ghost.renderOrder = onTop ? 20 : 0;
     ghost.traverse((child) => { child.renderOrder = ghost.renderOrder; });
