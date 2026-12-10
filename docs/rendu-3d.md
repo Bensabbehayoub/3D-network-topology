@@ -89,6 +89,7 @@ anneaux de sélection) en sont exclus (`toneMapped: false`) : leurs couleurs res
 | **environnement** | lumière indirecte et reflets : c'est lui qui rend le métal et le plastique crédibles | `environment.mjs` → `scene.environment` |
 | lumière du ciel (hémisphère) | léger complément | `scene.mjs` |
 | « soleil » (lumière directionnelle) | lumière principale, la seule qui **porte des ombres** | `scene.mjs` |
+| lampes du plafond (4 lampes ponctuelles) | touche chaude du labo, du couloir et des salles de l'aile. Le décor ne porte que des **repères de lampe** (`lampAnchor`) ; la scène a toujours **quatre** vraies lampes, posées à chaque image sur les repères visibles les plus proches de la caméra. Le nombre de lumières faisant partie du programme de dessin de chaque matériau, changer de salle ne recompile rien | `lightRig.mjs` |
 | ombres de contact | tache floue sous chaque équipement et chaque meuble : elle « pose » l'objet | `contactShadow.mjs` |
 
 L'**environnement** est un panorama équirectangulaire **calculé** (aucun fichier à télécharger), en lumière linéaire
@@ -272,6 +273,8 @@ vise pas directement : les visées de la VR et du laboratoire n'ont pas de camé
 | densité de pixels plafonnée (1,5 en qualité basse, 2 en haute) | `scene.mjs`, `quality.mjs` |
 | ombres portées seulement en qualité haute, carte recalculée quand la scène bouge (et toutes les 500 ms) | `scene.mjs`, `index-render.mjs` |
 | ombres de contact : un plan, une texture et un matériau par opacité, partagés | `contactShadow.mjs` |
+| programmes de dessin préparés en arrière-plan (`GPUDevice.createRenderPipelineAsync`) : un matériau neuf ne fige plus l'image pendant que Chrome le traduit pour Direct3D (jusqu'à plusieurs secondes) ; l'objet apparaît dès que son programme est prêt. Seul le calcul de l'environnement (PMREM, passe unique) attend les siens | `pipelines.mjs` (`asyncPipelines`) |
+| salle du labo et salles de l'aile préparées dès leur construction, encore cachées (`renderer.compileAsync` : programmes et tampons), avant que Steve y entre | `pipelines.mjs` (`precompile`), `lab.mjs` |
 | une modification du réseau (`scenario:changed`) ne refait que la différence : équipements dont le modèle change (`modelKey`), câbles retirés ou rebranchés, meubles si le plan ou l'occupation des baies change, chemins de câbles si leur tracé change ; la coque de la salle et l'étagère restent. Un câble dont les deux bouts n'ont pas bougé garde sa géométrie | `scenarioDiff.mjs`, `index-render.mjs`, `lab.mjs`, `linkLoad.mjs` |
 | nombre de paquets affichés plafonné (16 sur écran tactile, 48 ailleurs) | `index-render.mjs` (`maxPackets`) |
 | étiquettes = une texture par étiquette, redessinée seulement si le texte change | `labels.mjs` |
