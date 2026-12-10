@@ -18,7 +18,7 @@
 // Tout suit l'horloge SIMULÉE : en pause, la lueur se fige ; à ×4, elle court quatre fois plus vite.
 
 import * as THREE from 'three';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 
 import { loadLevel } from '../sim/traffic.mjs';
 import { CABLE_RADIUS, cableTagLines } from './cableRoute.mjs';
@@ -90,13 +90,13 @@ export function createLinkLoad(render, sim) {
   const spot = new THREE.Vector3();
 
   /** Étiquette « Cat 6 · 1 Gb/s » du câble (orange et « bridé par … » si le lien est bridé). */
+  const nameOf = (end) => {
+    const id = String(end || '').split(':')[0];
+    const device = (sim.scenario.devices || []).find((d) => d.id === id);
+    return device ? device.name : id;
+  };
   function cableTag(def, link) {
     if (!render.makeLabel || !link) return null;
-    const nameOf = (end) => {
-      const id = String(end || '').split(':')[0];
-      const device = (sim.scenario.devices || []).find((d) => d.id === id);
-      return device ? device.name : id;
-    };
     const { lines, limited } = cableTagLines(link, { cable: def.cable, nameA: nameOf(def.a), nameB: nameOf(def.b), lang: language() });
     const base = limited ? 0.55 : 0.48;
     const tag = render.makeLabel(lines, {
@@ -157,18 +157,59 @@ export function createLinkLoad(render, sim) {
     if (entry.loadTag) entry.loadTag.position.set(middle.x, middle.y + (entry.tag ? 0.8 : 0.42) * k, middle.z);
   }
 
+  /** Libère ce qu'un câble disparu (ou refait) avait reçu ici : lueur, étiquettes de vitesse et de charge. */
+  function drop(entry) {
+    const labels = render.linkLabels || [];
+    for (const tag of [entry.tag, entry.loadTag]) {
+      if (!tag) continue;
+      render.linksLayer.remove(tag);
+      const at = labels.indexOf(tag);
+      if (at !== -1) labels.splice(at, 1);
+      if (tag.material) { if (tag.material.map) tag.material.map.dispose(); tag.material.dispose(); }
+    }
+    if (entry.glow) { entry.glow.parent?.remove(entry.glow); entry.glow.geometry.dispose(); entry.glow.material.dispose(); }
+  }
+
+  /** Texte de l'étiquette de vitesse d'un câble : on ne la refait que s'il change. */
+  const tagText = (def) => {
+    const link = sim.link(def.id);
+    if (!link) return '';
+    const { lines, limited } = cableTagLines(link, { cable: def.cable, nameA: nameOf(def.a), nameB: nameOf(def.b), lang: language() });
+    return `${lines.join('\n')}|${limited}`;
+  };
+
+  /**
+   * Après un chargement ou une modification : un câble resté le même objet 3D (modification
+   * d'autre chose, rendu à grain fin) garde sa lueur et son étiquette ; les autres sont refaits.
+   */
   function build() {
-    state.clear();
     passages.clear();
     const scenario = sim.scenario;
-    if (!scenario) return;
-    for (const def of scenario.links || []) {
-      const cable = render.linkObject(def.id);
-      if (!cable || !cable.userData.tube) continue;
-      const entry = { cable, glow: null, tag: cableTag(def, sim.link(def.id)), loadTag: null, load: 0, level: 'idle', down: false };
-      attachGlow(entry);
-      state.set(def.id, entry);
+    const keep = new Set();
+    if (scenario) {
+      for (const def of scenario.links || []) {
+        const cable = render.linkObject(def.id);
+        if (!cable || !cable.userData.tube) continue;
+        const old = state.get(def.id);
+        const text = tagText(def);
+        if (old && old.cable === cable && old.text === text) { keep.add(def.id); continue; }
+        if (old && old.cable === cable) { // même câble, autre vitesse ou autres noms : seule l'étiquette change
+          drop({ tag: old.tag });
+          old.tag = cableTag(def, sim.link(def.id));
+          old.text = text;
+          placeTags(old);
+          keep.add(def.id);
+          continue;
+        }
+        if (old) drop(old);
+        const entry = { cable, glow: null, tag: cableTag(def, sim.link(def.id)), text, loadTag: null, load: 0, level: 'idle', down: false };
+        attachGlow(entry);
+        state.set(def.id, entry);
+        keep.add(def.id);
+      }
     }
+    for (const [id, entry] of state) if (!keep.has(id)) { drop(entry); state.delete(id); }
+    for (const entry of state.values()) { entry.glow.visible = false; if (entry.loadTag) entry.loadTag.visible = false; }
     lastSimNow = sim.now;
   }
 
@@ -221,7 +262,7 @@ export function createLinkLoad(render, sim) {
   }
 
   // Les autres modules (rendu et interface) sont prévenus après la construction de la scène.
-  sim.on(Topics.SCENARIO_LOADED, build);
+  onScenario(sim, build);
   sim.on(Topics.RESET, () => { passages.clear(); for (const entry of state.values()) { entry.glow.visible = false; if (entry.loadTag) entry.loadTag.visible = false; } lastSimNow = sim.now; });
   sim.on(Topics.PACKET_SEND, (event) => {
     const entry = state.get(event.linkId);

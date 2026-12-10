@@ -5,7 +5,7 @@
 // donc que les protocoles du scénario EN COURS (ceux qu'il déclare, puis ceux qui circulent
 // vraiment), avec leur couleur.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { el } from './dom.mjs';
 import { applyI18n, onLangChange, registerStrings } from './i18n.mjs';
 
@@ -45,7 +45,7 @@ export function initPacketLegend(app, slot = document.getElementById('scene')) {
     drawProtocols();
   }
 
-  sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => reset(scenario));
+  onScenario(sim, ({ scenario }) => reset(scenario));
   sim.on(Topics.PACKET_SEND, ({ packet }) => {
     if (packet && packet.protocol && !seen.has(packet.protocol)) {
       seen.add(packet.protocol);

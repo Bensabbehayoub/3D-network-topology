@@ -7,7 +7,7 @@
 // S'ouvre par le bouton « Plan 2D » de la barre ou par l'écran mural du laboratoire.
 
 import { CABLES, DEFAULT_CABLE, MODELS, modelsOfType } from '../sim/catalog.mjs';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import * as B from '../sim/builder.mjs';
 import { snap, isTaken, freeCell, planToApply, connected, GRID } from '../sim/plan2d.mjs';
 import { drawPlan, drawTraffic, viewOf } from '../render/planDrawing.mjs';
@@ -307,7 +307,7 @@ export function initPlan2d(app) {
   /** Attend que la simulation ait chargé ce réseau. */
   const loaded = (scenario) => new Promise((resolve) => {
     if (sim.scenario === scenario) { resolve(); return; }
-    const off = sim.on(Topics.SCENARIO_LOADED, (event) => { if (event.scenario === scenario) { off(); resolve(); } });
+    const off = onScenario(sim, (event) => { if (event.scenario === scenario) { off(); resolve(); } });
   });
 
   /**

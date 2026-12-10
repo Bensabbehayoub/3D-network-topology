@@ -6,7 +6,7 @@
 // scénario et la recharge. On peut revenir au scénario d'origine à tout moment.
 // Pendant la lecture, le diagnostic tient aussi compte du trafic (liens saturés, pertes).
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { applyFix, describeFix, diagnose } from '../sim/diagnostic.mjs';
 import { el, panelTitle } from './dom.mjs';
 import { applyI18n, localize, onLangChange, registerStrings, t } from './i18n.mjs';
@@ -71,7 +71,7 @@ export function initDiagnosticPanel(app, slot = document.getElementById('diagnos
     for (const item of fixes) scenario = applyFix(scenario, item);
     loadingFix = true;
     try {
-      await sim.loadScenario(scenario);
+      await (sim.updateScenario ? sim.updateScenario(scenario) : sim.loadScenario(scenario)); // le même réseau, corrigé
       applied += fixes.length;
     } finally {
       loadingFix = false;
@@ -96,7 +96,7 @@ export function initDiagnosticPanel(app, slot = document.getElementById('diagnos
     const back = original;
     original = null;
     applied = 0;
-    if (back) await sim.loadScenario(back);
+    if (back) await (sim.updateScenario ? sim.updateScenario(back) : sim.loadScenario(back));
     paint();
   }
 
@@ -148,7 +148,7 @@ export function initDiagnosticPanel(app, slot = document.getElementById('diagnos
 
   if (app.tabs) app.tabs.add({ id: 'diagnostic', label: 'diag.tab', panels: ['diagnostic'] });
 
-  sim.on(Topics.SCENARIO_LOADED, () => {
+  onScenario(sim, () => {
     if (!loadingFix) { original = null; applied = 0; } // un autre scénario a été choisi
     paint();
   });

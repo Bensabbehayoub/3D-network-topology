@@ -10,7 +10,7 @@
 // puis le second ; le câble est ajouté au brouillon de l'éditeur.
 
 import * as THREE from 'three';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import * as B from '../sim/builder.mjs';
 import { localize, onLangChange, registerStrings, t } from '../ui/i18n.mjs';
 import { hasConsole } from '../ui/terminal.mjs';
@@ -254,7 +254,7 @@ export function createVRConsole(app) {
   });
   const offChange = app.terminals ? app.terminals.onChange((id) => { if (id === current) draw(); }) : () => {};
   const offLang = onLangChange(draw);
-  const offLoad = sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => {
+  const offLoad = onScenario(sim, ({ scenario }) => {
     if (current && !scenario.devices.some((d) => d.id === current)) current = null;
     draw();
   });

@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { Topics } from '../sim/events.mjs';
+import { modelKey } from '../sim/scenarioDiff.mjs';
 import { RENDER_API } from './api.mjs';
 import { createMockRender } from './mockRender.mjs';
 import { createScene } from './scene.mjs';
@@ -98,6 +99,15 @@ export async function initRender({ container, sim }) {
   });
   const ringGeometry = new THREE.RingGeometry(1.05, 1.25, 40);
   ringGeometry.rotateX(-Math.PI / 2);
+  // Anneaux de sélection : un matériau par rang (premier, second équipement choisi), partagé par tous.
+  const ringMaterials = SELECTION_COLORS.map((color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, toneMapped: false }));
+  const ringMaterial = (rank) => ringMaterials[Math.min(rank, ringMaterials.length - 1)];
+  /** Libère la texture et le matériau d'une étiquette (canevas propre à chaque étiquette). */
+  const disposeLabel = (sprite) => {
+    if (!sprite || !sprite.material) return;
+    if (sprite.material.map) sprite.material.map.dispose();
+    sprite.material.dispose();
+  };
   const factory = createDeviceFactory();
   await factory.load();
   let labelSize = 1;
@@ -186,72 +196,162 @@ export async function initRender({ container, sim }) {
       const mine = deviceId === null || a === deviceId || b === deviceId;
       const link = mine && (sim.scenario.links || []).find((item) => item.id === id);
       if (link) {
-        placeLink(cable, cableEnd(a, link.a.split(':')[1], b), cableEnd(b, link.b.split(':')[1], a), routingFor(index));
-        placePortTags(cable);
+        const endA = cableEnd(a, link.a.split(':')[1], b);
+        const endB = cableEnd(b, link.b.split(':')[1], a);
+        const route = routingFor(index);
+        // Bouts et tracé inchangés : le câble garde sa géométrie (pas de nouveau tampon pour la carte graphique).
+        const placed = JSON.stringify([endA, endB, route]);
+        if (cable.userData.placed !== placed) {
+          cable.userData.placed = placed;
+          placeLink(cable, endA, endB, route);
+          placePortTags(cable);
+        }
       }
       index += 1;
     }
   }
 
+  /** Ajoute l'objet 3D d'un équipement (modèle, ombres, anneau de sélection, étiquette). */
+  function addDevice(def) {
+    const object = factory.create(def);
+    object.position.set(def.position[0], def.position[1], def.position[2]);
+    const pose = placement ? placement(def) : null; // laboratoire : place sur son meuble
+    if (pose) { object.position.set(...pose.position); object.rotation.set(0, pose.rotation, 0); }
+    // Fusion (et non remplacement) : le modèle porte aussi ses ports et ses voyants.
+    Object.assign(object.userData, { kind: 'device', id: def.id });
+    // Hauteur réelle du modèle, pour poser l'étiquette juste au-dessus.
+    const top = new THREE.Box3().setFromObject(object).max.y - object.position.y;
+    // Ombres : portées (qualité haute) et de contact (toujours), avant étiquette et anneau.
+    castShadows(object);
+    addContactShadow(object);
+    const ring = new THREE.Mesh(ringGeometry, ringMaterial(0));
+    ring.position.y = 0.03;
+    ring.visible = false;
+    ring.raycast = () => {};
+    ring.userData.cctvExclude = true;
+    object.add(ring);
+    const entry = { def, object, ring, label: null, key: modelKey(def) };
+    entry.label = createLabel(labelLines(def), { size: labelSize });
+    entry.label.userData.text = labelLines(def).join('\n');
+    entry.label.position.y = (Number.isFinite(top) ? top : DEVICE_HEIGHT[def.type] || 1) + 0.6;
+    object.add(entry.label);
+    object.scale.setScalar(viewScale); // l'étiquette, l'anneau et l'ombre suivent
+    devicesLayer.add(object);
+    devices.set(def.id, entry);
+    return entry;
+  }
+
+  /** Retire un équipement de la scène ; libère ce qui n'appartient qu'à lui (son étiquette). */
+  function removeDevice(id) {
+    const entry = devices.get(id);
+    if (!entry) return;
+    devicesLayer.remove(entry.object);
+    disposeLabel(entry.label);
+    devices.delete(id);
+  }
+
+  /** Ajoute le câble 3D d'un lien du scénario, et le nom des ports côté switch, routeur ou pare-feu. */
+  function addLink(link) {
+    const [aId, aPort] = link.a.split(':');
+    const [bId, bPort] = link.b.split(':');
+    const endA = cableEnd(aId, aPort, bId);
+    const endB = cableEnd(bId, bPort, aId);
+    const route = routingFor(linkMeshes.size);
+    const cable = createLink(endA, endB, link.cable, route);
+    Object.assign(cable.userData, { id: link.id, a: aId, b: bId, tags: [], placed: JSON.stringify([endA, endB, route]) });
+    linksLayer.add(cable);
+    linkMeshes.set(link.id, cable);
+    // Nom du port à chaque extrémité côté switch, routeur ou pare-feu : utile pour lire les tables.
+    for (const [id, port, end] of [[aId, aPort, 0], [bId, bPort, 1]]) {
+      const type = devices.get(id).def.type;
+      if (type !== 'switch' && type !== 'router' && type !== 'firewall') continue;
+      const tag = createLabel([port], { size: tagSize(0.5), background: 'rgba(30, 41, 59, 0.9)' });
+      tag.userData.base = 0.5;
+      tag.userData.end = end;
+      cable.userData.tags.push(tag);
+      linksLayer.add(tag);
+      linkLabels.push(tag);
+    }
+    placePortTags(cable);
+    return cable;
+  }
+
+  /** Retire le câble d'un lien, ses étiquettes (y compris celles ajoutées par linkLoad.mjs) et sa géométrie. */
+  function removeLink(id) {
+    const cable = linkMeshes.get(id);
+    if (!cable) return;
+    linksLayer.remove(cable);
+    for (const tag of cable.userData.tags || []) {
+      linksLayer.remove(tag);
+      const at = linkLabels.indexOf(tag);
+      if (at !== -1) linkLabels.splice(at, 1);
+      disposeLabel(tag);
+    }
+    const { tube } = cable.userData;
+    if (tube) { tube.geometry.dispose(); tube.material.dispose(); }
+    linkMeshes.delete(id);
+  }
+
+  /** Un autre réseau est ouvert (scenario:loaded) : toute la topologie est reconstruite. */
   function showTopology(scenario) {
     clearLayer(linksLayer);
     clearLayer(devicesLayer);
     clearLayer(packetLayer);
+    for (const entry of devices.values()) disposeLabel(entry.label);
     devices.clear();
     linkLabels.length = 0;
     linkMeshes.clear();
+    for (const def of scenario.devices) addDevice(def);
+    for (const link of scenario.links || []) addLink(link);
+    frameIfNeeded();
+  }
+
+  /**
+   * Le réseau affiché est modifié (scenario:changed) : seuls les équipements et les câbles de la
+   * différence (sim/scenarioDiff.mjs) sont refaits. Un équipement dont le modèle ne change pas
+   * (même clé modelKey) garde son objet 3D : on met à jour sa place et son étiquette.
+   */
+  function updateTopology(scenario, diff) {
+    clearLayer(packetLayer); // la simulation repart de zéro : plus aucun paquet en vol
+    const defs = new Map(scenario.devices.map((def) => [def.id, def]));
+    const links = new Map((scenario.links || []).map((link) => [link.id, link]));
+    const rebuilt = new Set();
+    for (const id of diff.devices.removed) removeDevice(id);
+    for (const id of diff.devices.changed) {
+      const entry = devices.get(id);
+      const def = defs.get(id);
+      if (!entry || !def) continue;
+      if (entry.key !== modelKey(def)) { removeDevice(id); addDevice(def); rebuilt.add(id); continue; }
+      entry.def = def;
+      const pose = placement ? placement(def) : null;
+      if (pose) { entry.object.position.set(...pose.position); entry.object.rotation.set(0, pose.rotation, 0); }
+      else { entry.object.position.set(...def.position); entry.object.rotation.set(0, 0, 0); }
+    }
+    for (const id of diff.devices.added) { addDevice(defs.get(id)); rebuilt.add(id); }
+    // Les étiquettes suivent le nom et les adresses (y compris celles données par le réseau simulé reconstruit).
+    for (const entry of devices.values()) {
+      const text = labelLines(entry.def).join('\n');
+      if (entry.label.userData.text !== text) { updateLabel(entry.label, labelLines(entry.def)); entry.label.userData.text = text; }
+    }
+    // Câbles : retirés, changés (autre câble, autres prises) ou branchés sur un équipement refait.
+    const redo = new Set(diff.links.changed);
+    for (const [id, cable] of linkMeshes) if (rebuilt.has(cable.userData.a) || rebuilt.has(cable.userData.b)) redo.add(id);
+    for (const id of [...diff.links.removed, ...redo]) removeLink(id);
+    for (const id of [...redo, ...diff.links.added]) if (links.has(id)) addLink(links.get(id));
+    // Ordre du scénario (décalage des câbles dans les chemins de câbles) ; seuls les câbles dont les bouts ont bougé sont retracés.
+    const order = [...links.keys()].filter((id) => linkMeshes.has(id));
+    const sorted = new Map(order.map((id) => [id, linkMeshes.get(id)]));
+    linkMeshes.clear();
+    for (const [id, cable] of sorted) linkMeshes.set(id, cable);
+    updateLinks(null);
+    shadowSignature = NaN;
+    frameIfNeeded();
+  }
+
+  /** Hors éditeur, la caméra cadre le réseau ; dans l'éditeur elle ne bouge pas à chaque modification (render.keepCamera). */
+  function frameIfNeeded() {
     const box = new THREE.Box3();
-
-    for (const def of scenario.devices) {
-      const object = factory.create(def);
-      object.position.set(def.position[0], def.position[1], def.position[2]);
-      const pose = placement ? placement(def) : null; // laboratoire : place sur son meuble
-      if (pose) { object.position.set(...pose.position); object.rotation.set(0, pose.rotation, 0); }
-      // Fusion (et non remplacement) : le modèle porte aussi ses ports et ses voyants.
-      Object.assign(object.userData, { kind: 'device', id: def.id });
-      // Hauteur réelle du modèle, pour poser l'étiquette juste au-dessus.
-      const top = new THREE.Box3().setFromObject(object).max.y - object.position.y;
-      // Ombres : portées (qualité haute) et de contact (toujours), avant étiquette et anneau.
-      castShadows(object);
-      addContactShadow(object);
-      const ring = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color: SELECTION_COLORS[0], transparent: true, opacity: 0.9, toneMapped: false }));
-      ring.position.y = 0.03;
-      ring.visible = false;
-      ring.raycast = () => {};
-      ring.userData.cctvExclude = true;
-      object.add(ring);
-      const entry = { def, object, ring, label: null };
-      entry.label = createLabel(labelLines(def), { size: labelSize });
-      entry.label.position.y = (Number.isFinite(top) ? top : DEVICE_HEIGHT[def.type] || 1) + 0.6;
-      object.add(entry.label);
-      object.scale.setScalar(viewScale); // l'étiquette, l'anneau et l'ombre suivent
-      devicesLayer.add(object);
-      devices.set(def.id, entry);
-      box.expandByPoint(object.position);
-    }
-
-    for (const link of scenario.links || []) {
-      const [aId, aPort] = link.a.split(':');
-      const [bId, bPort] = link.b.split(':');
-      const cable = createLink(cableEnd(aId, aPort, bId), cableEnd(bId, bPort, aId), link.cable, routingFor(linkMeshes.size));
-      Object.assign(cable.userData, { id: link.id, a: aId, b: bId, tags: [] });
-      linksLayer.add(cable);
-      linkMeshes.set(link.id, cable);
-      // Nom du port à chaque extrémité côté switch, routeur ou pare-feu : utile pour lire les tables.
-      for (const [id, port, end] of [[aId, aPort, 0], [bId, bPort, 1]]) {
-        const type = devices.get(id).def.type;
-        if (type !== 'switch' && type !== 'router' && type !== 'firewall') continue;
-        const tag = createLabel([port], { size: tagSize(0.5), background: 'rgba(30, 41, 59, 0.9)' });
-        tag.userData.base = 0.5;
-        tag.userData.end = end;
-        cable.userData.tags.push(tag);
-        linksLayer.add(tag);
-        linkLabels.push(tag);
-      }
-      placePortTags(cable);
-    }
-
-    // Dans l'éditeur, la caméra ne bouge pas à chaque modification (render.keepCamera).
+    for (const entry of devices.values()) box.expandByPoint(entry.object.position);
     if (!box.isEmpty() && !render.keepCamera) stage.frame(box);
   }
 
@@ -259,7 +359,7 @@ export async function initRender({ container, sim }) {
     for (const [id, entry] of devices) {
       const rank = ids.indexOf(id);
       entry.ring.visible = rank !== -1;
-      if (rank !== -1) entry.ring.material.color.setHex(SELECTION_COLORS[Math.min(rank, 1)]);
+      if (rank !== -1) entry.ring.material = ringMaterial(rank);
     }
   }
 
@@ -519,6 +619,8 @@ export async function initRender({ container, sim }) {
   }
 
   sim.on(Topics.SCENARIO_LOADED, ({ scenario }) => showTopology(scenario));
+  // Une modification du réseau affiché : seulement la différence (patron Observer à grain fin).
+  sim.on(Topics.SCENARIO_CHANGED, ({ scenario, diff }) => updateTopology(scenario, diff));
   // Une adresse a changé (DHCP) ou tout est réinitialisé : les étiquettes suivent.
   const refreshLabels = () => {
     for (const entry of devices.values()) updateLabel(entry.label, labelLines(entry.def));

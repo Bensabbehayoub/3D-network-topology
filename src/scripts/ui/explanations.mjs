@@ -1,7 +1,7 @@
 // Explications pédagogiques : présentation du scénario, étape en cours et, pour chaque
 // instant de la simulation, ce que font les équipements et pourquoi.
 
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { el } from './dom.mjs';
 import { formatNote, getLang, localize, onLangChange, registerStrings, t } from './i18n.mjs';
 
@@ -100,7 +100,7 @@ export function initExplanations(app, slot = document.getElementById('explanatio
   sim.on(Topics.STEP, (event) => { step = event.step; entries = []; lastArrival = null; draw(); });
   sim.on(Topics.FINISHED, () => { finished = true; draw(); });
   sim.on(Topics.RESET, () => { step = null; entries = []; lastArrival = null; finished = false; draw(); });
-  sim.on(Topics.SCENARIO_LOADED, draw);
+  onScenario(sim, draw);
   onLangChange(draw);
   draw();
 }

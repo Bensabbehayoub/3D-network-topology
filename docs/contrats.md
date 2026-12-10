@@ -19,6 +19,7 @@ import { createSimulation, Topics } from './simulation.mjs';
 
 const sim = createSimulation();
 await sim.loadScenarioFromUrl('scenarios/ping.json');
+await sim.updateScenario(modifié);  // le même réseau, modifié : publie SCENARIO_CHANGED et la différence
 const off = sim.on(Topics.PACKET_SEND, (event) => { /* … */ });  // s'abonner
 sim.execute('play');     // 'play' | 'pause' | 'step' | 'speed' (valeur) | 'reset'
 sim.can('pause');        // la commande est-elle disponible ?
@@ -32,7 +33,8 @@ sim.text('arp.request'); // texte { fr, en } d'une explication
 
 | Sujet (`Topics.…`) | Charge utile | Publié quand |
 | --- | --- | --- |
-| `SCENARIO_LOADED` | `{ scenario }` | un scénario vient d'être chargé |
+| `SCENARIO_LOADED` | `{ scenario }` | un autre scénario vient d'être chargé (tout est reconstruit) |
+| `SCENARIO_CHANGED` | `{ scenario, previous, diff }` | le réseau affiché vient d'être modifié (`sim.updateScenario`) : geste du laboratoire, éditeur, console, correction du diagnostic. `diff` (`src/scripts/sim/scenarioDiff.mjs`) : `devices` et `links` (`{ added, removed, changed }`, identifiants), `lab` (le plan de la salle a changé), `rest` (autre chose), `empty` |
 | `RESET` | `{}` | retour au début |
 | `STATE` | `{ state, previous }` | `ready`, `playing`, `paused`, `finished` |
 | `SPEED` | `{ speed }` | changement de vitesse |
@@ -45,6 +47,10 @@ sim.text('arp.request'); // texte { fr, en } d'une explication
 | `NOTE` | `{ device, time, notes }` | explication sans paquet |
 | `FINISHED` | `{ now }` | plus rien à jouer |
 | `SELECT` | `{ kind, id?, packet? }` | publié par l'interface : sélection d'un équipement ou d'un paquet |
+
+Un abonné qui refait tout de toute façon (un panneau de l'interface) écoute les deux sujets du réseau
+affiché avec `onScenario(sim, listener)` (`src/scripts/sim/events.mjs`). Un abonné coûteux (la scène 3D,
+la salle du laboratoire) écoute `SCENARIO_CHANGED` à part et ne refait que la différence.
 
 `tx` identifie **un trajet sur un câble** (un même paquet diffusé sur trois câbles = trois `tx`).
 `notes` est une liste de `{ key, params }` ; le texte se lit avec `sim.text(key)`.

@@ -31,6 +31,8 @@ function shadowTexture() {
  * son empreinte au sol. À appeler avant d'y accrocher étiquettes ou anneaux.
  * @returns {THREE.Mesh} la tache
  */
+const materials = new Map(); // opacité -> matériau partagé
+
 export function addContactShadow(object, { opacity = 0.55, spread = 1.35 } = {}) {
   if (!geometry) {
     geometry = new THREE.PlaneGeometry(1, 1);
@@ -41,9 +43,14 @@ export function addContactShadow(object, { opacity = 0.55, spread = 1.35 } = {})
   const inverse = object.matrixWorld.clone().invert();
   box.applyMatrix4(inverse); // empreinte dans le repère de l'objet
   const size = box.getSize(new THREE.Vector3());
-  const material = new THREE.MeshBasicMaterial({
-    map: shadowTexture(), transparent: true, opacity, depthWrite: false, toneMapped: false,
-  });
+  // Un matériau par opacité, partagé par toutes les taches (patron Flyweight) : un équipement ou un meuble
+  // ajouté n'oblige pas la carte graphique à préparer un nouveau programme de dessin.
+  if (!materials.has(opacity)) {
+    materials.set(opacity, new THREE.MeshBasicMaterial({
+      map: shadowTexture(), transparent: true, opacity, depthWrite: false, toneMapped: false,
+    }));
+  }
+  const material = materials.get(opacity);
   const blob = new THREE.Mesh(geometry, material);
   blob.scale.set(Math.max(size.x, 0.2) * spread, 1, Math.max(size.z, 0.2) * spread);
   blob.position.set((box.min.x + box.max.x) / 2, 0.004, (box.min.z + box.max.z) / 2);

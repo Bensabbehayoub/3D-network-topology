@@ -8,7 +8,7 @@
 // Comme le panneau de commandes, c'est un canevas 2D plaqué sur un rectangle.
 
 import * as THREE from 'three';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { describeFix } from '../sim/diagnostic.mjs';
 import { portRows, sheetFacts } from '../ui/datasheet.mjs';
 import { localize, onLangChange, registerStrings, t } from '../ui/i18n.mjs';
@@ -189,7 +189,7 @@ export function createVRInfoPanel(app) {
   const unsubscribe = [
     sim.on(Topics.STEP, (event) => { step = event.step; draw(); }),
     sim.on(Topics.RESET, () => { step = null; draw(); }),
-    sim.on(Topics.SCENARIO_LOADED, () => { step = null; draw(); }),
+    onScenario(sim, () => { step = null; draw(); }),
     sim.on(Topics.SELECT, (event) => { if (event.kind === 'device') { deviceId = event.id; tab = 'sheet'; draw(); } }),
     sim.on(Topics.DEVICE_UPDATE, (event) => { if (tab === 'sheet' && event.device === deviceId) draw(); }),
     sim.on(Topics.FINISHED, draw),

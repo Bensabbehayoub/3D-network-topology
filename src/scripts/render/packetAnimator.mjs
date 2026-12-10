@@ -24,7 +24,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.mjs';
-import { Topics } from '../sim/events.mjs';
+import { Topics, onScenario } from '../sim/events.mjs';
 import { packetCaption } from './packetStyles.mjs';
 
 /** Hauteur du point au-dessus de l'axe du câble (il est posé sur la gaine). */
@@ -309,7 +309,7 @@ export function createPacketAnimator(render, sim) {
     if (flight) flight.lostAt = event.time;
   });
   sim.on(Topics.RESET, clear);
-  sim.on(Topics.SCENARIO_LOADED, clear);
+  onScenario(sim, clear);
 
   render.onFrame(() => {
     const now = sim.now;
