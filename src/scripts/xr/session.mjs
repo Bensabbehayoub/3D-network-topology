@@ -18,6 +18,7 @@ import { openVR } from './gpuBridge.mjs';
 import { combinePanels, createVRInfoPanel } from './vrInfoPanel.mjs';
 import { createVRConsole } from './vrConsole.mjs';
 import { watchSession, rememberCapabilities } from './features.mjs';
+import { attachSessionExtras } from './sessionExtras.mjs';
 
 registerStrings({
   fr: {
@@ -68,6 +69,7 @@ export function initVRSession(app, slot) {
 
   let opened = null; // { session, mode, rig, end }
   let stopWatching = null; // suivi des fonctions WebXR réellement fournies (panneau « Technologies »)
+  let extras = null; // visibilité, profils des manettes, fovéation, résolution dynamique (sessionExtras.mjs)
   let infoPanel = null;
   let vrConsole = null;
   function onStart() {
@@ -115,6 +117,8 @@ export function initVRSession(app, slot) {
     app.xr.session = null;
     if (stopWatching) stopWatching();
     stopWatching = null;
+    if (extras) extras.dispose();
+    extras = null;
     if (vrHands) vrHands.dispose();
     vrHands = null;
     if (direct) direct.dispose();
@@ -153,6 +157,7 @@ export function initVRSession(app, slot) {
       session.end();
       return;
     }
+    if (app.xr.ar) return; // déjà en réalité augmentée (xr/ar.mjs)
     if (!xr || !app.xr.supported) {
       // Le panneau « Technologies » montre ce qui manque (WebXR, casque, WebGPU…) ; sinon, un message.
       if (app.techPanel) app.techPanel.open();
@@ -160,7 +165,8 @@ export function initVRSession(app, slot) {
       return;
     }
     try {
-      opened = await openVR(render, { onEnd: () => { opened = null; onEnd(); } });
+      opened = await openVR(render, { onEnd: () => { opened = null; onEnd(); }, beforeViews: (views, frame) => extras && extras.beforeViews(views, frame) });
+      extras = attachSessionExtras(opened, { app, render });
       session = opened.session;
       app.xr.session = session;
       app.xr.mode = opened.mode;

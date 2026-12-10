@@ -12,6 +12,7 @@ import { isStandalone } from './install.mjs';
 import { REVISION } from 'three';
 import { techRows, reportText, valueText, gpuName, isRealHeadset } from './techReport.mjs';
 import { apiSupport } from '../xr/features.mjs';
+import { webxrFacts, inventoryDetails } from './webxrInventory.mjs';
 
 registerStrings({
   fr: {
@@ -210,6 +211,7 @@ async function measure(app) {
   if (facts.serviceWorker && window.caches) {
     tasks.push(caches.keys().then((keys) => { facts.cached = keys.length > 0; }).catch(() => {}));
   }
+  tasks.push(webxrFacts(app).then((more) => Object.assign(facts, more))); // AR, inline, manettes, inventaire WebXR
   await Promise.all(tasks);
   // L'émulateur se fait passer pour un Quest : le système et la carte graphique disent si c'est un vrai casque.
   const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
@@ -228,8 +230,9 @@ export function initTechPanel(app) {
   const closeButton = el('button', { type: 'button', class: 'btn tech-close', 'aria-label': t('tech.close'), title: t('tech.close'), onclick: () => hide() }, '×');
   const list = el('dl', { class: 'tech-list' });
   const copyButton = el('button', { type: 'button', class: 'btn', onclick: () => copy() }, t('tech.copy'));
+  const inventory = el('div', { class: 'tech-inventory' }); // la WebXR Device API fonction par fonction (webxrInventory.mjs)
   const panel = el('div', { class: 'tech-panel', id: 'tech-panel', role: 'dialog', 'aria-labelledby': 'tech-title', hidden: true },
-    el('div', { class: 'tech-head' }, title, closeButton), intro, list, el('div', { class: 'tech-foot' }, copyButton));
+    el('div', { class: 'tech-head' }, title, closeButton), intro, list, inventory, el('div', { class: 'tech-foot' }, copyButton));
   title.id = 'tech-title';
   sceneBox.append(panel);
 
@@ -239,6 +242,7 @@ export function initTechPanel(app) {
     closeButton.title = t('tech.close');
     closeButton.setAttribute('aria-label', t('tech.close'));
     copyButton.textContent = t('tech.copy');
+    inventory.replaceChildren(inventoryDetails());
     if (!rows.length) { list.replaceChildren(el('dd', {}, t('tech.loading'))); return; }
     list.replaceChildren(...rows.flatMap((item) => [
       el('dt', {}, t(`tech.row.${item.id}`)),
