@@ -85,6 +85,25 @@ Les poses sont déjà prédites par le casque pour l'instant d'affichage : elles
 Tracking (l'inertie et les bras suivis se vérifieront sur un Quest) et marque ses poses comme émulées même suivies en
 position : une pose « émulée » qui bouge de plus de 3 cm par rapport à la tête est donc traitée comme suivie.
 
+### Manipulation directe (`src/scripts/xr/directHands.mjs`, `directMath.mjs`)
+
+Les actions se font avec les vraies mains (ou les manettes) ; le rayon reste pour ce qui est loin. Tout est lu sur
+WebXR à chaque image : creux de la main et bout de l'index (`fillPoses`, rayon par `fillJointRadii`), orientation
+(`wrist` ou `gripSpace`), main fermée (articulations, ou poignée), pincement (pouce contre index, ou gâchette).
+
+| Action | Comment | Retour |
+| --- | --- | --- |
+| Saisir | fermer la main sur ce qu'elle touche (modèle de l'étagère, rouleau de câble, équipement installé, meuble, équipement de l'aile) | petite vibration |
+| Monter en baie | l'équipement tenu devant un emplacement libre se cale sur l'axe des rails (silhouette verte) ; le pousser avec les mains jusqu'à la butée | vibration franche à la butée |
+| Visser | le bout du doigt (ou de la manette) sur une vis, tourner le poignet dans le sens des aiguilles d'une montre : la rotation de la main autour de l'axe de la vis (`tighteningAbout`, décomposition « swing-twist ») la serre ; un demi-tour par vis | petit à-coup à chaque quart de tour ; la gâchette sur l'équipement les serre toutes |
+| Brancher | la fiche tenue près d'une prise libre, dans son axe (moins de 2,5 cm d'écart, 40°), s'y cale ; l'enfoncer jusqu'au fond | clic du loquet |
+| Débrancher | pincer la fiche d'un câble branché et tirer la main de 4 cm dans l'axe de la prise | clic |
+
+Les évènements `select` et `squeeze` qui suivent un geste direct (gâchette ou poignée relâchée) ne déclenchent pas le
+rayon. Vérifié avec IWER (manettes) : saisir un routeur sur l'étagère, le pousser dans la baie jusqu'à la butée,
+serrer ses quatre vis en tournant la manette (« R2 installé : Baie 1 · U9 »), brancher une fiche en l'enfonçant,
+débrancher un câble en le tirant.
+
 Le groupe `aire-de-jeu` suit l'espace décalé : les panneaux VR et le contour de l'aire de jeu y sont accrochés. Le
 panneau « Technologies » montre la cadence obtenue et l'espace de référence utilisé.
 

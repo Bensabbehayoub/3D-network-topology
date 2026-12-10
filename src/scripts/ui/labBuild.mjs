@@ -290,7 +290,7 @@ export function initLabBuild(app) {
   }
 
   // ------------------------------------------------------------------ poser, installer, brancher
-  function place(target) {
+  function place(target, { direct = false } = {}) {
     if (!held) return false;
     if (busy) return true;
     if (held.type !== 'cable') lab.hands.reach(); // le câble a son propre geste (plugCable)
@@ -312,7 +312,7 @@ export function initLabBuild(app) {
       busy = true;
       const kind = (lab.layout.furniture.find((f) => f.id === furniture) || {}).kind;
       const intoRack = !!(kind && FURNITURE[kind] && FURNITURE[kind].kind === 'rack');
-      lab.dropHeld({ rack: intoRack, furniture, slot, units: unitsOf(def) }).then(() => {
+      lab.dropHeld({ rack: intoRack, furniture, slot, units: unitsOf(def), direct }).then(() => {
         busy = false;
         installDevice(def, isNew, furniture, slot, name);
       });
@@ -562,6 +562,10 @@ export function initLabBuild(app) {
     takeNewFurniture(kind) { takeNewFurniture(kind); },
     get spot() { return spot; },
     click,
+    /** VR, manipulation directe : l'équipement tenu a été poussé à sa place (`target` : le meuble visé). */
+    placeDirect(target) { vrTarget = target || null; return held && held.type === 'device' ? place(target, { direct: true }) : false; },
+    /** Une pose est en cours (l'objet glisse, ou on visse) : pas de nouveau geste. */
+    get busy() { return busy; },
     /** F : prendre ce qui est visé, ou reposer ce qu'on a en main. */
     grab(target = aimed()) { if (held) release(); else takeInstalled(target); },
     /** VR : ce que vise la manette (controllers.mjs, à chaque image). */

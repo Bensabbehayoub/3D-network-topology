@@ -22,7 +22,7 @@
 
 import * as THREE from 'three';
 import { rememberCapabilities } from './features.mjs';
-import { JOINTS, readHand, controllerHand, nextFist, measureHand, handFit, blendFit, armOf } from './handPose.mjs';
+import { JOINTS, readHand, controllerHand, nextFist, nextPinch, measureHand, handFit, blendFit, armOf } from './handPose.mjs';
 
 /**
  * Main posée sur une manette, dans le repère de la poignée (WebXR : -z le long de la manette, vers
@@ -39,11 +39,15 @@ const GRIP_TO_HAND = { [-1]: gripToHand(-1), [1]: gripToHand(1) };
 /**
  * @param {Object} app
  * @param {Object} rig  renderer.xr (voie native) ou le pont (gpuBridge.mjs)
- * @param {{ grab?: (handedness: string) => void }} hooks  grab : la main suivie se ferme (reprendre ce qui est visé)
+ * @param {{ grab?: (handedness: string) => void, onState?: (states: Object, dt: number) => void }} hooks
+ *   grab : la main suivie se ferme sans rien toucher (reprendre ce que vise le rayon) ;
+ *   onState : à chaque image, l'état de chaque main pour la manipulation directe (directHands.mjs)
  */
-export function initVRHands(app, rig, { grab = null } = {}) {
+export function initVRHands(app, rig, { grab = null, onState = null } = {}) {
   const { render } = app;
   const fists = { left: false, right: false };
+  const pinches = { left: false, right: false };
+  let lastTime = null;
   const matrix = new THREE.Matrix4();
   const side = new THREE.Vector3();
   const fits = { left: null, right: null }; // taille de chaque main, moyennée sur les images
@@ -119,7 +123,8 @@ export function initVRHands(app, rig, { grab = null } = {}) {
     if (!hand) return null;
     const measure = measureHand(read.joints, read.radii);
     if (measure) fits[source.handedness] = blendFit(fits[source.handedness], handFit(measure));
-    return { matrix: matrix.clone(), ...hand, fit: fits[source.handedness], ...motionOf(source, frame, space) };
+    const tipRadius = read.radii ? read.radii['index-finger-tip'] : 0;
+    return { matrix: matrix.clone(), ...hand, fit: fits[source.handedness], ...motionOf(source, frame, space), tip: read.joints['index-finger-tip'], thumbTip: read.joints['thumb-tip'], tipRadius };
   }
 
   /** Vitesse de la main ou de la manette (XRPose.linearVelocity / angularVelocity), et position émulée ou non. */
@@ -166,6 +171,7 @@ export function initVRHands(app, rig, { grab = null } = {}) {
     const [frame, space] = frameAndSpace();
     if (!frame || !space) return;
     const seen = { [-1]: null, [1]: null };
+    const states = {};
     const viewer = frame.getViewerPose && frame.getViewerPose(space);
     headEmulated = !!(viewer && viewer.emulatedPosition);
     headPosition = viewer ? viewer.transform.position : null;
@@ -177,10 +183,26 @@ export function initVRHands(app, rig, { grab = null } = {}) {
         seen[s] = hand;
         // Fermer la main : comme serrer la poignée d'une manette (reprendre, débrancher, reposer).
         const closed = hand ? nextFist(fists[source.handedness], hand.grip) : false;
-        if (closed && !fists[source.handedness] && grab) grab(source.handedness);
+        const pinching = hand ? nextPinch(pinches[source.handedness], hand.pinch) : false;
+        // Manipulation directe d'abord (ce que la main touche) ; sinon le rayon (grab).
+        const touched = closed && !fists[source.handedness] && onState && app.xr.direct && app.xr.direct.touching(source.handedness);
+        if (closed && !fists[source.handedness] && grab && !touched) grab(source.handedness);
         fists[source.handedness] = closed;
+        pinches[source.handedness] = pinching;
+        if (hand) {
+          const pinchAt = hand.tip.map((v, i) => (v + hand.thumbTip[i]) / 2); // entre le pouce et l'index
+          states[source.handedness] = stateOf(s, 'hand', hand.matrix, closed, pinching, pinchAt, hand.tipRadius || 0.009, hand);
+        }
       } else {
         seen[s] = controllerPose(source, frame, space, s);
+        const pose = source.gripSpace && frame.getPose(source.gripSpace, space);
+        if (pose) {
+          const grip = new THREE.Matrix4().fromArray(pose.transform.matrix);
+          const buttons = (source.gamepad && source.gamepad.buttons) || [];
+          // Le bout de la manette (10 cm devant la poignée) tient lieu de bout du doigt ; poignée : main fermée ; gâchette : pincer.
+          const tip = new THREE.Vector3(0, 0, -0.1).applyMatrix4(grip).toArray();
+          states[source.handedness] = stateOf(s, 'controller', grip, !!(buttons[1] && buttons[1].pressed), !!(buttons[0] && buttons[0].pressed), tip, 0.02, seen[s]);
+        }
       }
       if (seen[s]) {
         const arm = bodyArm(frame, space, s);
@@ -189,7 +211,28 @@ export function initVRHands(app, rig, { grab = null } = {}) {
     }
     hands.track(-1, seen[-1]);
     hands.track(1, seen[1]);
+    const now = frame.predictedDisplayTime || performance.now();
+    const dt = lastTime === null ? 0 : Math.min(100, now - lastTime);
+    lastTime = now;
+    if (onState) onState(states, dt);
   });
+
+  /**
+   * L'état d'une main pour la manipulation directe : où est son creux (`palm`) et le point qui touche (`tip` : bout de
+   * l'index, ou bout de la manette ; pour une main, le point de pincement), son orientation (`quat`), la direction des
+   * doigts (`forward`), son rayon de contact (fillJointRadii), main fermée (`closed`) ou pinçante (`pinch`).
+   */
+  function stateOf(side, kind, wristMatrix, closed, pinch, tip, radius, data) {
+    const quat = new THREE.Quaternion().setFromRotationMatrix(wristMatrix);
+    return {
+      side, kind, closed, pinch, radius,
+      palm: new THREE.Vector3(0, -0.035, -0.06).applyMatrix4(wristMatrix),
+      tip: new THREE.Vector3(...tip),
+      quat,
+      forward: new THREE.Vector3(0, 0, -1).applyQuaternion(quat),
+      velocity: data && data.velocity ? new THREE.Vector3(...data.velocity) : null,
+    };
+  }
 
   return {
     dispose() {
