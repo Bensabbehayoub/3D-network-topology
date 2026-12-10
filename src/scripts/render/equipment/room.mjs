@@ -293,12 +293,14 @@ function placeholderFurniture(spec) {
  * @param {{ plan: object, furnitureModel?: (kind: string) => THREE.Object3D }} options
  *   plan : un plan de rooms.mjs (ROOM_PLANS) ; furnitureModel : constructeur des meubles du labo (lab.mjs), pour la salle
  *   du mobilier (à défaut, un volume simple de la taille du meuble).
+ * Générateur : rend la main après chaque partie (sol, murs, plafond, chaque baie, chaque étagère, fusion), pour que
+ * l'aile construise ses salles en arrière-plan sans figer l'image (annex.mjs). Sa valeur de retour, la salle :
  * @returns {{
  *   group: THREE.Group, pickables: THREE.Group, bounds: { minX, maxX, minZ, maxZ }, obstacles: Array, height: number,
  *   entry: { x: number, z: number, yaw: number }, floor: THREE.Mesh, dispose: () => void, stats: { drawCalls: number, devices: number }
  * }}
  */
-export function createEquipmentRoom({ plan, furnitureModel = null }) {
+export function* equipmentRoomSteps({ plan, furnitureModel = null }) {
   const { room } = plan;
   const group = new THREE.Group();
   group.name = `salle-${plan.id || 'equipements'}`;
@@ -343,6 +345,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
     strip(yellow, x1 - 0.025, x1 + 0.025, z0, z1);
   }
 
+  yield;
   // --- Murs : peinture ardoise, soubassement foncé, bandeau turquoise, plinthes, prises réseau.
   const walls = [
     { w: width, x: cx, z: room.minZ, ry: 0, name: 'minZ' },
@@ -395,6 +398,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
     add(outlet);
   }
 
+  yield;
   // --- Plafond, dalles lumineuses, lampes.
   const ceilingMap = ceilingTexture().clone();
   ceilingMap.needsUpdate = true;
@@ -420,6 +424,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
     add(lamp);
   }
 
+  yield;
   // --- Baies et leur contenu.
   for (const rack of plan.racks) {
     const built = buildRack(rack);
@@ -461,6 +466,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
       cable.position.set(rack.x + dx, base + up / 2, rack.z - Math.sign(rack.z) * 0.1);
       add(cable);
     });
+    yield; // une baie par tranche
   }
 
   // Le sol, pour poser un équipement au sol.
@@ -481,8 +487,10 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
     devices += 1;
     const size = equipmentOf(item.id).size.map((v) => v * LAB_SCALE);
     pickables.add(hitBox([item.x, size[1] / 2, item.z], size, ((item.rot || 0) * Math.PI) / 180, { kind: 'equipment', id: item.id, where: 'floor', x: item.x, z: item.z }));
+    yield;
   }
 
+  yield;
   // --- Meubles du labo (salle du mobilier) : on en prend un EXEMPLAIRE, qui devient un meuble à poser dans le labo.
   for (const item of plan.labFurniture || []) {
     const spec = FURNITURE[item.kind];
@@ -500,6 +508,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
       { kind: 'labFurniture', furniture: item.kind, where: 'labFurniture' }));
   }
 
+  yield;
   // --- Banderoles de section.
   for (const item of plan.banners || []) {
     const sign = banner(item, plan);
@@ -523,6 +532,7 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
     pickables.add(hitBox([item.x, H - 0.15, item.z], [size[0], 0.3, size[2]], 0, { kind: 'equipment', id: item.id, where: 'ceiling' }));
   }
 
+  yield;
   // --- Étagères du catalogue : un exemplaire de chaque équipement, à prendre.
   for (const unit of plan.catalog || []) {
     const built = buildCatalogShelves(unit, room);
@@ -535,8 +545,10 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
       pickables.add(hitBox([world.x, world.y, world.z], size, 0, { kind: 'equipment', id: hit.id, where: unit.id }));
       devices += 1;
     }
+    yield;
   }
 
+  yield;
   // --- Étagères murales.
   for (const unit of plan.shelving) {
     const built = buildShelving(unit, room);
@@ -549,8 +561,10 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
       pickables.add(hitBox([world.x, world.y, world.z], size, 0, hit.reel ? { kind: 'reel', id: hit.reel, where: unit.id } : { kind: 'equipment', id: hit.id, where: unit.id }));
       if (!hit.reel) devices += 1;
     }
+    yield;
   }
 
+  yield;
   // --- Porte vers le laboratoire (mur +x), signalisation, extincteur, annuaire.
   const doorWall = room[plan.door.wall === 'maxX' ? 'maxX' : 'minX'];
   const doorRot = WALL_ROTATION[plan.door.wall];
@@ -577,9 +591,11 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
   // --- Chemins de câbles au-dessus des baies.
   if (plan.trays.length) add(cableTrays(plan.trays, (x, z) => [x, z], trayHeight(plan), H));
 
+  yield;
   // --- Fusion des pièces fixes : un maillage par matériau, un InstancedMesh par (géométrie, matériau).
   group.add(pickables);
   const merged = mergeStatic(group);
+  yield;
   const instances = mergeInstances(group);
 
   const zone = doorZone(plan);
@@ -602,5 +618,16 @@ export function createEquipmentRoom({ plan, furnitureModel = null }) {
       for (const mesh of merged) mesh.geometry.dispose(); // les géométries des maillages instanciés sont partagées : on ne les libère pas
     },
   };
+}
+
+/**
+ * Construit une salle d'un coup (entrée immédiate dans une salle pas encore prête, tests). L'aile construit
+ * ses salles en arrière-plan par tranches (equipmentRoomSteps, annex.mjs) : l'image ne se fige plus.
+ */
+export function createEquipmentRoom(options) {
+  const steps = equipmentRoomSteps(options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }
 

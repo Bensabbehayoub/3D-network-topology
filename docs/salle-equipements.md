@@ -65,7 +65,12 @@ de la **géométrie** (Three.js).
 | `annex.mjs` | l'aile vivante : construction à la demande, visibilité, plans modifiables, ce que Steve tient, visée | non |
 
 Le laboratoire ne connaît que `annex.mjs`, chargé par `import()` dynamique peu après l'entrée dans le labo ; les salles se construisent
-ensuite l'une après l'autre en arrière-plan (ou immédiatement quand Steve entre dans l'une d'elles).
+ensuite l'une après l'autre en arrière-plan (ou immédiatement quand Steve entre dans l'une d'elles). Chaque salle se
+construit **par tranches** (`equipmentRoomSteps`, `room.mjs` : le sol, les murs, le plafond, une baie, une étagère, la
+fusion…) dans les moments où le navigateur n'a rien d'autre à faire (`requestIdleCallback`, 6 ms d'affilée au plus) :
+l'image ne se fige plus pendant que l'aile se prépare. Une salle commencée en arrière-plan où Steve entre est terminée
+tout de suite (seulement ses tranches restantes). En entrant dans une salle, ses objets se mettent à porter leur ombre
+**par lots** sur huit images : la première passe d'ombre qui la contient ne prépare plus tout d'un coup (≈ 120 ms).
 
 ### Repères et intégration au laboratoire
 
