@@ -141,6 +141,8 @@ export function initLabBuild(app) {
   const presenting = () => !!(render.isPresenting && render.isPresenting());
   const aimed = () => (presenting() ? vrTarget : lab.target);
   // Portée de la main (à l'écran ; en VR, Steve se déplace lui-même jusqu'à l'objet).
+  /** Ce qui se prend ou se débranche à la main (et dont la portée compte). */
+  const TAKEABLE_KINDS = new Set(['device', 'fixture', 'catalog', 'cable']);
   const outOfReach = (target) => !presenting() && !!target && typeof target.flat === 'number' && target.flat > HAND_REACH;
   const meters = (value) => value.toLocaleString(lang(), { minimumFractionDigits: 1, maximumFractionDigits: 2 });
   const tooFarText = (target) => t('build.tooFar', { d: meters(target.flat), r: meters(HAND_REACH) });
@@ -433,6 +435,9 @@ export function initLabBuild(app) {
 
   // ------------------------------------------------------------------ aperçu (à chaque image)
   function tick() {
+    // Hors de portée : les mains se détendent au lieu de rester tendues vers ce que Steve ne peut pas atteindre.
+    const aim = aimed();
+    if (lab.hands.setRelaxed) lab.hands.setRelaxed(!held && !busy && !!aim && TAKEABLE_KINDS.has(aim.kind) && outOfReach(aim));
     if (busy) return; // l'objet est en route vers sa place (la silhouette s'est effacée)
     if (!held || !lab.active || lab.mode !== 'walk') { lab.preview(null); spot = null; return; }
     const layout = lab.layout;
@@ -460,7 +465,10 @@ export function initLabBuild(app) {
       spot = { furniture: target.id, slot, ok: check.ok, reason: check.reason };
       if (check.reason === 'kind') { lab.preview(null); return; }
       const pose = mountPose({ ...layout, mounts: { ...layout.mounts, [held.def.id]: { on: target.id, slot } } }, held.def);
-      if (pose) lab.preview({ type: 'device', def: held.def, point: pose.point, rot: pose.rot, ok: check.ok });
+      // En baie, la silhouette se voit à travers la plaque d'obturation (par-dessus tout) ; sur un bureau ou une table,
+      // elle est cachée par ce qui est devant elle, y compris l'objet que Steve tient.
+      const inRack = (FURNITURE[(layout.furniture.find((f) => f.id === target.id) || {}).kind] || {}).kind === 'rack';
+      if (pose) lab.preview({ type: 'device', def: held.def, point: pose.point, rot: pose.rot, ok: check.ok, onTop: inRack });
       return;
     }
     spot = null;

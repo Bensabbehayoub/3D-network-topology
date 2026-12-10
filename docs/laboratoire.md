@@ -53,7 +53,10 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
   flancs (paume contre le flanc, doigts vers l'avant et repliés sous l'arête), se referment, puis le soulèvent ; Steve
   se redresse en le rapportant devant lui. Chaque main prend une vraie pièce, à la hauteur où elle atteint son côté :
   pour un poste de travail, la droite tient la tour, la gauche le bord de l'écran, doigts passés derrière la dalle (un
-  bord mince se tient par la tranche).
+  bord mince se tient par la tranche). Les flancs saisis sont **gardés** pendant tout le geste (de préférence la largeur
+  de l'objet, avec une marge avant de changer) : pris de biais, l'objet ne fait plus sauter les mains d'un flanc à
+  l'autre (bras qui se croisaient, vidéo du 10 déc.). Un objet volumineux se porte **plus bas** : son sommet reste sous
+  la ligne du regard (un poste de travail complet ne cache plus la salle) ; un objet plat se tient à hauteur de poitrine.
 - **Matériel de l'aile des équipements** : rapporté au labo, il garde son apparence de marque et s'installe là où il va
   vraiment (baie, table, bureau) ; la simulation fait tourner son équivalent ; un accessoire passif (panneau de
   brassage, onduleur…) s'installe en baie, hors du réseau simulé (voir [salle-equipements.md](salle-equipements.md)).
@@ -100,7 +103,11 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
   orange à 100 Mb/s). Un câble présent au chargement du scénario est déjà négocié. C'est visuel seulement : la
   simulation considère le lien actif dès le branchement.
 - **Portée** : à l'écran, prendre, poser, installer, brancher ou débrancher n'est possible qu'à **1,25 m** au plus
-  (à l'horizontale : un pas et le bras) ; plus loin, la fiche indique « Approchez-vous » et la distance.
+  (à l'horizontale : un pas et le bras) ; plus loin, la fiche indique « Approchez-vous » et la distance, et les
+  mains de Steve se **détendent** (plus bas, près du corps) au lieu de rester tendues vers ce qu'il ne peut pas
+  atteindre ; elles reviennent dès qu'il est assez près.
+- **Silhouette de pose** : en baie, elle se voit à travers la plaque d'obturation (par-dessus tout) ; sur un bureau ou
+  une table, elle est cachée par ce qui est devant elle, y compris l'objet que Steve tient.
 - Les durées s'allongent avec la distance et le poids (un serveur se porte plus lentement qu'un petit routeur), et
   en marchant l'objet porté suit les mains avec un léger retard.
 

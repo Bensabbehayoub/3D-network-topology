@@ -193,6 +193,12 @@ const POSES = {
     left: { p: [-0.22, -0.27, -0.42], r: [0.2, -0.16, 0.26], curl: 0.3, thumb: 0.2 },
     right: { p: [0.22, -0.27, -0.42], r: [0.2, 0.16, -0.26], curl: 0.3, thumb: 0.2 },
   },
+  // Détendues, plus bas et plus près du corps : Steve vise quelque chose qu'il ne peut pas atteindre
+  // (il ne tend pas les mains vers un objet hors de portée ; labBuild.mjs, setRelaxed).
+  relaxed: {
+    left: { p: [-0.24, -0.4, -0.32], r: [-0.45, -0.12, 0.22], curl: 0.42, thumb: 0.25 },
+    right: { p: [0.24, -0.4, -0.32], r: [-0.45, 0.12, -0.22], curl: 0.42, thumb: 0.25 },
+  },
   push: {
     left: { p: [-0.2, -0.215, -0.44], r: [0.42, -0.26, 0.3], curl: 0.26, thumb: 0.2 },
     right: { p: [0.2, -0.215, -0.44], r: [0.42, 0.26, -0.3], curl: 0.26, thumb: 0.2 },
@@ -228,6 +234,16 @@ const MAX_CROUCH = 0.85; // accroupi : les yeux à 80 cm du sol au plus bas
 // Plus grand qu'un équipement 19 pouces : on le porte à sa vraie taille. Au-delà (un poste de
 // travail entier), il est un peu réduit pour rester entre les mains.
 const MAX_HELD = 0.62;
+/** Le haut d'un objet porté reste sous la ligne du regard (m, sous les yeux) : un poste de travail complet ne cache plus la salle. */
+const HELD_TOP = -0.12;
+/**
+ * Prise par les flancs : on garde l'axe choisi (la largeur de l'objet, de préférence) tant que l'autre n'est pas
+ * nettement plus en travers (écart des alignements avec la droite de Steve) ; de biais, à 45°, les deux se valent et
+ * la main sautait d'un flanc à l'autre à chaque image (bras qui se croisent).
+ */
+const GRIP_SWITCH = 0.35;
+/** Le côté tenu par chaque main ne s'inverse que si l'objet est franchement tourné (alignement au-delà de ce seuil). */
+const GRIP_SIDE_SWITCH = 0.2;
 const OPEN = { curl: 0.2, thumb: 0.1 }; // main ouverte qui approche, ou qui lâche
 // Fiche pincée dans la main droite (repère de la main) : son manchon entre le bout de l'index (dessus)
 // et le pouce (sur le côté), la pointe dépasse devant les doigts.
@@ -612,9 +628,19 @@ export function createHands(camera, scene) {
     const k = s.x;
     const axis = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(turn);
     const ax = axis(1, 0, 0); const ay = axis(0, 1, 0); const az = axis(0, 0, 1);
-    // On saisit par les flancs gauche et droit tels que Steve les voit : l'axe le plus en travers.
-    const across = Math.abs(ax.dot(RIGHT)) >= Math.abs(az.dot(RIGHT));
-    const sign = side * Math.sign((across ? ax : az).dot(RIGHT) || 1);
+    // On saisit par les flancs gauche et droit tels que Steve les voit. L'axe (la largeur x de l'objet de préférence,
+    // sa profondeur z s'il est franchement de profil) et le côté de chaque main sont gardés d'une image à l'autre,
+    // avec une marge : pas de va-et-vient quand l'objet est de biais, ni pendant qu'il tourne vers les mains.
+    const dx = ax.dot(RIGHT); const dz = az.dot(RIGHT);
+    const choice = g.choice || (g.choice = { across: Math.abs(dz) <= Math.abs(dx) + GRIP_SWITCH, signs: {} });
+    if (choice.across && Math.abs(dz) > Math.abs(dx) + GRIP_SWITCH) choice.across = false;
+    else if (!choice.across && Math.abs(dx) > Math.abs(dz) + GRIP_SWITCH) choice.across = true;
+    const across = choice.across;
+    const along = across ? dx : dz;
+    const axisKey = across ? 'x' : 'z';
+    const wanted = Math.sign(along || 1);
+    if (choice.signs[axisKey] === undefined || (wanted !== choice.signs[axisKey] && Math.abs(along) > GRIP_SIDE_SWITCH)) choice.signs[axisKey] = wanted;
+    const sign = side * choice.signs[axisKey];
     const outward = (across ? ax : az).clone().multiplyScalar(sign);
     // La pièce qui dépasse le plus de ce côté (l'objet entier s'il est d'un seul bloc).
     const key = across ? 'x' : 'z';
@@ -1257,8 +1283,9 @@ export function createHands(camera, scene) {
       object.position.sub(box.getCenter(new THREE.Vector3()));
       const fitted = box.getSize(new THREE.Vector3());
       const rest = { p: object.position.clone(), q: object.quaternion.clone(), s: object.scale.clone() };
-      // Un objet haut (la tour d'un PC) est tenu un peu plus haut : les mains restent à l'écran.
-      held = { object, size: fitted, y: HELD_AT.y + fitted.y * 0.25, anim: null, settle: null, rest };
+      // Un objet haut (un poste de travail complet) est tenu plus bas : son sommet reste sous la ligne du regard,
+      // on voit où l'on va. Un objet plat garde la hauteur habituelle (mains bien visibles).
+      held = { object, size: fitted, y: Math.min(HELD_AT.y, HELD_TOP - fitted.y / 2), anim: null, settle: null, rest };
       heldSlot.position.y = held.y;
       pose = 'hold';
       coil.visible = false;
@@ -1386,6 +1413,12 @@ export function createHands(camera, scene) {
     /** Toutes les vis serrées d'un coup (la gâchette sur l'équipement : pour qui ne veut pas visser). */
     finishScrews() { if (manualDrop) for (const screw of manualDrop.screws) screw.progress = 1; },
     /** Steve pousse un meuble (aperçu au sol devant lui). */
+    /** Les mains se détendent (vers le bas) quand Steve vise ce qu'il ne peut pas atteindre ; elles reviennent ensuite. */
+    setRelaxed(on) {
+      if (on && pose === 'idle') pose = 'relaxed';
+      else if (!on && pose === 'relaxed') pose = 'idle';
+    },
+    get relaxed() { return pose === 'relaxed'; },
     setPushing(on) {
       if (on) pose = 'push';
       else if (pose === 'push') pose = 'idle';
