@@ -11,6 +11,7 @@ import { toast } from '../ui/toast.mjs';
 import { createVRPanel } from './vrPanel.mjs';
 import { initControllers } from './controllers.mjs';
 import { initVRHands } from './vrHands.mjs';
+import { initDirectHands } from './directHands.mjs';
 import { createXROrigin } from './xrOrigin.mjs';
 import { isVRSupported } from './support.mjs';
 import { openVR } from './gpuBridge.mjs';
@@ -52,6 +53,7 @@ export function initVRSession(app, slot) {
   let saved = null; // position de la caméra avant l'entrée en VR
   let controllers = null;
   let vrHands = null;
+  let direct = null;
   let origin = null; // espace de référence décalé : où est l'utilisateur dans la salle (xrOrigin.mjs)
 
   function refresh() {
@@ -101,7 +103,9 @@ export function initVRSession(app, slot) {
     follow.add(vrConsole.object);
     controllers = initControllers(app, combinePanels([panel, infoPanel, vrConsole]), opened.rig);
     // Les mains de Steve suivent les mains de l'utilisateur, ou se posent sur les manettes.
-    vrHands = initVRHands(app, opened.rig, { grab: (handedness) => controllers && controllers.squeeze(handedness) });
+    // Et elles agissent directement : saisir, pousser en baie, visser, brancher (directHands.mjs).
+    direct = initDirectHands(app);
+    vrHands = initVRHands(app, opened.rig, { grab: (handedness) => controllers && controllers.squeeze(handedness), onState: direct.onState });
     app.xr.panels = { controls: panel, info: infoPanel, console: vrConsole }; // utile aux tests de bout en bout
     refresh();
   }
@@ -113,6 +117,8 @@ export function initVRSession(app, slot) {
     stopWatching = null;
     if (vrHands) vrHands.dispose();
     vrHands = null;
+    if (direct) direct.dispose();
+    direct = null;
     if (controllers) controllers.dispose();
     controllers = null;
     if (panel) {

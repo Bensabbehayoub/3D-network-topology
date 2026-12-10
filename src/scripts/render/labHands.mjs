@@ -45,7 +45,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.mjs';
 import { createRope, stepRope } from './rope.mjs';
-import { planPick, planPlace, planPlug, planUnplug, planScrews, screwState, toolShare, samplePlan, solveArm, bodyBend, carryShare, insertShare, handShare } from './gestures.mjs';
+import { planPick, planPlace, planPlug, planUnplug, planScrews, screwState, toolShare, samplePlan, SCREW_TRAVEL, solveArm, bodyBend, carryShare, insertShare, handShare } from './gestures.mjs';
 
 const shared = new Map();
 const once = (key, make) => { if (!shared.has(key)) shared.set(key, make()); return shared.get(key); };
@@ -458,6 +458,8 @@ export function createHands(camera, scene) {
   right.hand.add(driver);
   const driverInverse = new THREE.Matrix4().compose(DRIVER.p, new THREE.Quaternion().setFromEuler(DRIVER.r), new THREE.Vector3(1, 1, 1)).invert();
   let onFeel = null;
+  let guided = null; // VR : pose imposée à l'objet tenu (sur les rails), ou null
+  let plugGuided = false; // VR : la fiche est dans l'axe d'une prise, hors de la main
   /** Un moment qui se sent (butée, vis serrée, clic) : en VR, les manettes vibrent. */
   const feel = (kind) => { if (onFeel) onFeel(kind); };
   // Fiches lâchées dans leur prise, gardées le temps que la salle dessine le câble : { object, ms }
@@ -877,6 +879,13 @@ export function createHands(camera, scene) {
    */
   function placeHeldVR() {
     const l = tracked[-1]; const r = tracked[1];
+    if (held && guided) {
+      // Guidé sur les rails : l'objet est à la pose imposée (le support est placé pour qu'il y soit).
+      body.updateMatrixWorld(true);
+      const slotWorld = guided.clone().multiply(held.object.matrix.clone().invert());
+      new THREE.Matrix4().multiplyMatrices(bodyInverse, slotWorld).decompose(heldSlot.position, heldSlot.quaternion, heldSlot.scale);
+      return;
+    }
     if (!held || (!l && !r)) return;
     const width = Math.max(held.size.x, 0.01);
     let center; let yaw;
@@ -985,11 +994,20 @@ export function createHands(camera, scene) {
   function animateDrops(dt) {
     for (let i = dropping.length - 1; i >= 0; i -= 1) {
       const drop = dropping[i];
-      if (drop.screwing) { animateScrews(drop, dt); continue; }
+      if (drop.screwing && drop.manual) { if (!showManualScrews(drop)) continue; }
+      else if (drop.screwing) { animateScrews(drop, dt); continue; }
       if (drop.stopAt !== null && !drop.stopped && drop.elapsed + dt >= drop.stopAt) {
         // En butée contre les montants : on le sent, puis on visse.
         drop.stopped = true;
-        feel('stop');
+        if (!drop.manual) feel('stop'); // à la main (VR), la butée s'est déjà fait sentir quand on a poussé
+        if (drop.screws && !drop.screwDone && drop.manual) {
+          drop.elapsed = drop.stopAt;
+          applyGesture(drop.object, drop);
+          drop.object.updateMatrixWorld(true);
+          drop.screwing = { manual: true };
+          manualDrop = drop;
+          continue;
+        }
         if (drop.screws && !drop.screwDone) {
           drop.elapsed = drop.stopAt;
           applyGesture(drop.object, drop);
@@ -1083,6 +1101,25 @@ export function createHands(camera, scene) {
       screw.window = [plan.keys[own[0].k - 1].at, twists[twists.length - 1].key.at];
     });
     return { screws: ordered, screwPlan: plan, out, leftFree: false, screwing: null, screwDone: false };
+  }
+
+  // ------------------------------------------------------------------ VR : visser à la main
+  // Après une pose directe en baie (directHands.mjs), les vis dépassent de leurs oreilles ; l'utilisateur approche la
+  // main d'une vis et tourne le poignet (orientation donnée par WebXR) : chaque quart de tour la serre.
+  let manualDrop = null;
+  /** Vis d'une pose manuelle : elles dépassent d'autant qu'elles restent à serrer. Vrai quand toutes sont serrées. */
+  function showManualScrews(drop) {
+    let done = true;
+    for (const screw of drop.screws) {
+      const k = Math.min(1, screw.progress || 0);
+      screw.object.visible = true;
+      // Dans le repère de l'équipement (unités du modèle) : la vis sort de la façade (+z) d'autant qu'il reste à serrer.
+      screw.object.position.copy(screw.rest.p).add(new THREE.Vector3(0, 0, (SCREW_TRAVEL * (1 - k)) / drop.scale));
+      screw.object.quaternion.copy(screw.rest.q).multiply(new THREE.Quaternion().setFromAxisAngle(Z_AXIS, -k * Math.PI));
+      if (k < 1) done = false;
+    }
+    if (done) { drop.screwing = null; drop.screwDone = true; manualDrop = null; }
+    return done;
   }
 
   /** Le geste en cours dit où en est le corps (0 … 1), ou null s'il n'y en a pas. */
@@ -1249,16 +1286,32 @@ export function createHands(camera, scene) {
      * décalage (monde, m) du point d'où il arrive à sa place, par défaut au-dessus. Retourne une
      * promesse résolue à l'arrivée (l'objet est alors retiré).
      */
-    dropTo(to, { approach = null, screw = false } = {}) {
+    dropTo(to, { approach = null, screw = false, direct = false } = {}) {
       if (!held) return Promise.resolve();
       const { object } = held;
       held = null;
+      guided = null;
       pose = 'idle';
       object.updateMatrixWorld(true);
       scene.attach(object); // garde sa place à l'écran en quittant les mains
       const size = new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3()).toArray();
       const from = decompose(object.matrix);
       const target = decompose(to);
+      if (direct) {
+        // VR, manipulation directe : l'utilisateur l'a lui-même amené en butée ; il se cale, puis on visse à la main.
+        const plan = { duration: 260, keys: [
+          { at: 0, p: plain(from).p, q: plain(from).q, ease: 'linear', phase: 'descente', cue: 'push' },
+          { at: 90, p: plain(target).p, q: plain(target).q, ease: 'gentle', phase: 'descente', cue: 'push' },
+          { at: 260, p: plain(target).p, q: plain(target).q, ease: 'linear', phase: 'relâchement', cue: 'release' },
+        ] };
+        const drop = { object, plan, elapsed: 0, from: from.s, to: target.s, cue: 'push', step: 0, resolve: null, stopAt: screw ? 90 : null, screws: null, manual: true };
+        if (screw) {
+          const found = screwsOf(object, to);
+          if (found.screws) Object.assign(drop, found, { scale: target.s.x });
+          for (const s of drop.screws || []) s.progress = 0;
+        }
+        return new Promise((resolve) => { drop.resolve = resolve; dropping.push(drop); });
+      }
       const gesture = planPlace({ from: plain(from), to: plain(target), size, approach });
       // Steve s'approche de là où l'objet arrive (le point d'approche : devant la baie, au-dessus
       // de la table), se penche ou s'accroupit, et se redresse quand ses mains ont lâché.
@@ -1289,6 +1342,49 @@ export function createHands(camera, scene) {
     },
     /** L'objet porté, ou null. */
     get heldObject() { return held ? held.object : null; },
+    /**
+     * VR, manipulation directe : l'objet tenu est GUIDÉ (sur les rails d'une baie) — `matrix` (Matrix4, monde) : sa pose
+     * imposée ; null : il suit de nouveau les mains.
+     */
+    guideHeld(matrix) { guided = matrix ? matrix.clone() : null; },
+    /** VR : la fiche en main, dans l'axe d'une prise (`frame` : { point, out }), à `depth` m du fond ; null : dans la main. */
+    guidePlug(frame, depth = 0) {
+      if (!frame) { if (plugGuided) { plugGuided = false; pinchPlug(); } return; }
+      plugGuided = true;
+      if (plug.parent !== scene) scene.attach(plug);
+      plug.position.copy(frame.point).addScaledVector(frame.out, depth);
+      plug.quaternion.copy(plugQuat(frame.out));
+    },
+    /** La fiche en main : `origin` (point qui arrive au fond de la prise), `axis` (vers le câble), monde ; null sans câble. */
+    plugPose() {
+      if (!cableColor || plugGuided) return null;
+      plug.updateMatrixWorld(true);
+      return { origin: plug.getWorldPosition(new THREE.Vector3()), axis: new THREE.Vector3(0, 0, 1).transformDirection(plug.matrixWorld) };
+    },
+    /** Vissage à la main en cours (VR) : vrai tant qu'une vis reste à serrer. */
+    get screwing() { return !!manualDrop; },
+    /** La vis à serrer la plus proche de `point` (monde, à moins de `radius` m) : { index, out } ou null. */
+    screwNear(point, radius = 0.05) {
+      if (!manualDrop) return null;
+      let best = null;
+      manualDrop.screws.forEach((screw, index) => {
+        if ((screw.progress || 0) >= 1) return;
+        const d = screw.head.distanceTo(point);
+        if (d < radius && (!best || d < best.d)) best = { index, d };
+      });
+      return best && { index: best.index, out: manualDrop.out.clone() };
+    },
+    /** Tourne la vis `index` de `angle` rad dans le sens qui serre (un demi-tour la serre) ; vrai quand elle est serrée. */
+    turnScrew(index, angle) {
+      const screw = manualDrop && manualDrop.screws[index];
+      if (!screw || angle <= 0) return false;
+      const before = screw.progress || 0;
+      screw.progress = Math.min(1, before + angle / Math.PI);
+      if (Math.floor(before * 2) < Math.floor(screw.progress * 2)) feel('snug'); // chaque quart de tour se sent
+      return screw.progress >= 1;
+    },
+    /** Toutes les vis serrées d'un coup (la gâchette sur l'équipement : pour qui ne veut pas visser). */
+    finishScrews() { if (manualDrop) for (const screw of manualDrop.screws) screw.progress = 1; },
     /** Steve pousse un meuble (aperçu au sol devant lui). */
     setPushing(on) {
       if (on) pose = 'push';

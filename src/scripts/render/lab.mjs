@@ -807,7 +807,7 @@ export function createLab(render, sim) {
     plates.instanceMatrix.needsUpdate = true;
   }
 
-  function dropHeld({ rack = false, furniture: furnitureId = null, slot = null, units = 1 } = {}) {
+  function dropHeld({ rack = false, furniture: furnitureId = null, slot = null, units = 1, direct = false } = {}) {
     const object = hands.heldObject;
     const model = ghost.visible && ghost.children[0];
     if (!object || !model) return Promise.resolve();
@@ -824,6 +824,9 @@ export function createLab(render, sim) {
     }
     ghost.visible = false; // la silhouette s'efface : on voit l'objet et les mains arriver à sa place
     if (rack && furnitureId && slot) openRackSlot(furnitureId, slot, units); // on retire la plaque d'obturation
+    // VR, manipulation directe (src/scripts/xr/directHands.mjs) : l'utilisateur l'a poussé lui-même jusqu'à la butée ;
+    // il se cale, puis il serre les vis en tournant le poignet.
+    if (direct) return hands.dropTo(place, { screw: rack, direct: true });
     return hands.dropTo(place, { approach, screw: rack }); // en baie : butée, puis les quatre vis
   }
   /**
@@ -1283,6 +1286,13 @@ export function createLab(render, sim) {
     portFrame,
     floorAhead,
     preview,
+    /** Pose exacte (Matrix4, monde) de la silhouette de l'équipement à poser, ou null : là où il ira. */
+    ghostMatrix() {
+      const model = ghost.visible && ghost.children[0];
+      if (!model) return null;
+      model.updateMatrixWorld(true);
+      return model.matrixWorld.clone();
+    },
     refreshTarget,
     holdDevice,
     dropHeld,

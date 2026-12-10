@@ -70,6 +70,11 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
     line.raycast = () => {};
     controller.add(line);
     const onSelect = () => {
+      // Manipulation directe (directHands.mjs) : pendant un guidage (rails, prise), la gâchette ne vise pas au loin ;
+      // pendant le vissage, elle serre toutes les vis (pour qui ne veut pas tourner le poignet).
+      const direct = app.xr && app.xr.direct;
+      if (direct && (direct.guiding || direct.touching(controller.userData.handedness))) return;
+      if (render.lab && render.lab.inVR && render.lab.hands && render.lab.hands.screwing) { render.lab.hands.finishScrews(); return; }
       const aimed = target(controller);
       const build = app.labHud && app.labHud.build;
       if (aimed && aimed.kind === 'panel') { if (aimed.button) panel.press(aimed.button); return; }
@@ -107,6 +112,8 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
     // Poignée latérale (grip) : reprendre ce qui est visé (équipement, meuble), débrancher une
     // prise, ou reposer ce qu'on a en main.
     const onSqueeze = () => {
+      // La main touche ce qu'elle prend (directHands.mjs) : le rayon s'efface devant elle.
+      if (app.xr && app.xr.direct && app.xr.direct.touching(controller.userData.handedness)) return;
       const build = app.labHud && app.labHud.build;
       if (!build || !render.lab || !render.lab.inVR) return;
       const aimed = target(controller);

@@ -72,6 +72,9 @@ vision est de 60° (50° ailleurs), comme dans un jeu à la première personne.
 - **Refus** : un emplacement occupé, un équipement qui dépasserait du haut de la baie ou **plus profond que ses
   rails** (25 cm restent libres à l'arrière pour les câbles et l'air, comme dans la salle des équipements) est
   refusé, et la fiche dit pourquoi (« trop profond — 62 cm, les rails de cette baie en acceptent 55 »).
+- **En VR, on agit avec ses mains** : fermer la main sur un objet le prend, un équipement se pousse dans la baie
+  jusqu'à la butée puis se visse en tournant le poignet, une fiche s'enfonce dans sa prise et se tire pour la
+  débrancher (voir [vr-webgpu.md](vr-webgpu.md), « Manipulation directe »).
 - **En VR**, Steve a les mêmes mains, pilotées par le casque : mains suivies (chaque phalange, pincer pour
   choisir, fermer la main pour reprendre) ou posées sur les manettes (l'index suit la gâchette) ; un équipement
   se tient entre les deux mains, le câble entre le rouleau et la fiche (voir [vr-webgpu.md](vr-webgpu.md)).
