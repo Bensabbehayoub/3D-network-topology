@@ -442,6 +442,33 @@ table.ports-live tr.load-high td { background: rgba(239, 68, 68, 0.16); }
   background: rgb(14 165 233 / 0.92); color: #fff; font-weight: 600; }
 .lab-bar { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 5; }
 .lab-bar [hidden] { display: none; }
+
+/* Plan 2D (ui/plan2d.mjs) */
+.plan-dialog { width: 98vw; max-width: 98vw; height: 96vh; max-height: 96vh; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+.plan-dialog[open] { display: flex; flex-direction: column; }
+.plan-dialog::backdrop { background: rgba(2, 6, 23, 0.7); }
+.plan-dialog h2 { margin: 0; font-size: 1.2rem; }
+.plan-dialog > p { margin: 4px 0 8px; }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plan-head p { margin: 0; }
+.plan-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(180px, 300px) 1fr; gap: 12px; }
+.plan-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.plan-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+.plan-palette { display: grid; grid-template-columns: repeat(2, 1fr); align-content: start; gap: 6px; overflow: auto; }
+.plan-model { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.78rem; line-height: 1.15; cursor: pointer; }
+.plan-model:hover, .plan-model:focus-visible { background: var(--border); }
+.plan-model img { width: 100%; max-width: 120px; aspect-ratio: 320 / 220; }
+.plan-host { border-color: #38bdf8; }
+.plan-server { border-color: #a78bfa; }
+.plan-switch { border-color: #4ade80; }
+.plan-router { border-color: #fb923c; }
+.plan-firewall { border-color: #f87171; }
+.plan-run { align-items: center; margin-bottom: 4px; }
+.plan-end { display: flex; align-items: center; gap: 6px; }
+.plan-log { min-height: 1.4em; margin: 0 0 6px; color: var(--muted); font-size: 1rem; }
+.plan-log-ok { color: var(--ok); font-weight: 600; }
+.plan-log-error { color: var(--danger); font-weight: 600; }
+.plan-canvas { flex: 1; min-height: 0; width: 100%; object-fit: contain; margin-bottom: 6px; border: 1px solid var(--border); border-radius: var(--radius); background: #0b1220; touch-action: none; cursor: pointer; }
 .lab-keys { position: absolute; left: 10px; bottom: 54px; right: 10px; text-align: center; font-size: 0.75rem; color: #e2e8f0; text-shadow: 0 1px 2px #000; pointer-events: none !important; }
 .lab-welcome { position: absolute; z-index: 3; max-height: 92%; overflow: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, 92%); background: var(--surface); border: 1px solid var(--border);
   border-radius: 14px; padding: 16px 18px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); }

@@ -482,6 +482,23 @@ export function initEditorPanel(app, slot = document.getElementById('editor')) {
     get cable() { return cable; },
     /** Choisit ce câble (étagère « Équipements » du laboratoire, par exemple). */
     setCable(id) { if (CABLES[id]) { cable = id; paint(); } },
+    /**
+     * Avant de remplacer le brouillon enregistré automatiquement sans l'avoir ouvert : le range dans
+     * « Mes réseaux enregistrés ». Retourne true s'il y avait un brouillon à garder.
+     */
+    keepSavedDraft() {
+      const saved = readJson(DRAFT_KEY, null);
+      if (history || !saved || !saved.devices || !saved.devices.length) return false;
+      const saves = readJson(SAVES_KEY, {});
+      const same = JSON.stringify(saved.devices) + JSON.stringify(saved.links);
+      if (Object.values(saves).some((s) => JSON.stringify(s.devices) + JSON.stringify(s.links) === same)) return false;
+      let n = 1;
+      let name = 'Brouillon avant le plan 2D';
+      while (saves[name]) name = `Brouillon avant le plan 2D (${++n})`;
+      saves[name] = { ...saved, title: { fr: name, en: name } };
+      writeJson(SAVES_KEY, saves);
+      return true;
+    },
     start, quit, change,
   };
 }

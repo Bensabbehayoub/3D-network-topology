@@ -24,6 +24,7 @@ import { initInstall } from './install.mjs';
 import { initTabs } from './tabs.mjs';
 import { initDiagnosticPanel } from './diagnosticPanel.mjs';
 import { initEditorPanel } from './editorPanel.mjs';
+import { initPlan2d } from './plan2d.mjs';
 import { createTerminals } from './terminal.mjs';
 import { initLabHud } from './labHud.mjs';
 import { initMissions } from './missions.mjs';
@@ -64,6 +65,7 @@ export function initUI(app) {
   app.diagnostic = initDiagnosticPanel(app);
   app.terminals = createTerminals(app);
   app.editor = initEditorPanel(app);
+  app.plan2d = initPlan2d(app);
   app.missions = initMissions(app);
   app.labHud = initLabHud(app);
   app.surveillance = initSurveillancePanel(app);

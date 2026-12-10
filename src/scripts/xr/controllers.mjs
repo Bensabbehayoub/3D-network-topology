@@ -73,6 +73,7 @@ export function initControllers(app, panel, rig = app.render.renderer.xr) {
       const aimed = target(controller);
       const build = app.labHud && app.labHud.build;
       if (aimed && aimed.kind === 'panel') { if (aimed.button) panel.press(aimed.button); return; }
+      if (aimed && aimed.kind === 'planBoard') { render.lab.pressPlan(aimed.aimed); return; } // table à dessin
       // Construire (labBuild.mjs) : les mains pleines, la gâchette pose, installe ou branche ;
       // sur une étagère, elle prend un modèle ou un câble (les meubles : salle du mobilier, plus bas).
       if (build && render.lab && render.lab.inVR) {

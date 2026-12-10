@@ -37,6 +37,9 @@ import { cablePlug, isFibre } from './links.mjs';
 import { mergeStatic } from './mergeStatic.mjs';
 import { setLabelsDepthTest } from './labels.mjs';
 import { wallGeometry, stripSegments, DOOR_OPENING } from './wallOpening.mjs';
+import { BOARD, createBoard, drawBoard, pressBoard } from './planBoard.mjs';
+import { pictureOf } from './devicePictures.mjs';
+import { createTraffic } from './planTraffic.mjs';
 
 /** Échelle de la topologie dans la salle : un PC de la scène (1 unité) fait 50 cm. */
 export const LAB_SCALE = 0.5;
@@ -137,7 +140,7 @@ export function createLab(render, sim) {
   let posterLines = { title: '', body: '' };
   /** Ce qui se prend dans l'aile des équipements (données de visée de annex.aim). */
   const TAKEABLE = new Set(['equipment', 'reel', 'labFurniture']);
-  const listeners = { target: new Set(), mode: new Set(), tap: new Set(), room: new Set(), notice: new Set(), carry: new Set() };
+  const listeners = { target: new Set(), mode: new Set(), tap: new Set(), room: new Set(), notice: new Set(), carry: new Set(), plan: new Set() };
   const position = new THREE.Vector3();
   const look = { yaw: 0, pitch: 0 };
   const keys = new Set();
@@ -153,6 +156,75 @@ export function createLab(render, sim) {
   function clear(group) { while (group.children.length) group.remove(group.children[0]); }
 
   let mergedMeshes = []; // maillages fusionnés de la construction précédente (à libérer)
+
+  let board = null; // état de la table à dessin (planBoard.mjs)
+  let boardScreen = null;
+  const traffic = createTraffic(sim);
+  let boardClock = 0; // les paquets avancent sur la table : redessinée environ 12 fois par seconde
+  let boardMoving = false;
+  let pingWatch = null; // { from, to } : le ping lancé depuis la table, dont on écrit le résultat
+
+  function paintBoard() {
+    if (!boardScreen) return;
+    drawBoard(boardScreen.userData.canvas.getContext('2d'), board, { picture: (model) => pictureOf(model, paintBoard), packets: traffic.packets() });
+    boardScreen.material.map.needsUpdate = true;
+  }
+
+  /**
+   * Table à dessin « Plan 2D », dans le coin d'entrée côté étagère (labLayout.mjs réserve ce coin) : un
+   * plateau incliné qui porte le plan et ses boutons. On s'en sert au viseur comme en VR.
+   */
+  function buildPlanTable(scenario) {
+    if (!board || board.loaded !== scenario) board = createBoard(scenario, board && board.applied ? 'Plan installé dans la salle.' : '');
+    const width = 1.8;
+    const depth = (width * BOARD.height) / BOARD.width;
+    const table = new THREE.Group();
+    table.position.set(bounds.maxX - 1.2, 0, bounds.maxZ - 1.2); // l'autre coin porte l'écran de surveillance
+    table.rotation.y = (-3 * Math.PI) / 4; // tournée vers le milieu de la salle
+    const body = mat('mat:planFrame', () => standard(0x1f2937, { metalness: 0.4, roughness: 0.4 }));
+    const part = (size, position, tilt = 0) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), body);
+      mesh.position.set(...position);
+      mesh.rotation.x = tilt;
+      table.add(mesh);
+    };
+    const tilt = -0.5; // grand écran un peu incliné (environ 60° de l'horizontale)
+    const centre = 1.28;
+    part([0.14, 1.2, 0.12], [0, 0.6, -0.16]); // pied
+    part([0.9, 0.04, 0.6], [0, 0.02, -0.12]); // socle
+    boardScreen = textPanel(width, depth, () => {}, { pixels: BOARD.width });
+    boardScreen.userData.keep = true; // redessiné à chaque appui : pas fusionné
+    boardScreen.position.set(0, centre, 0);
+    boardScreen.rotation.x = tilt;
+    boardScreen.translateZ(0.022);
+    table.add(boardScreen);
+    part([width + 0.06, depth + 0.06, 0.03], [0, centre, 0], tilt); // cadre du plateau
+    room.add(table);
+    const hit = new THREE.Mesh(mat('geo:planeHit', () => new THREE.PlaneGeometry(1, 1)), mat('mat:hit', () => new THREE.MeshBasicMaterial({ visible: false })));
+    table.updateMatrixWorld(true);
+    boardScreen.matrix.decompose(hit.position, hit.quaternion, hit.scale);
+    hit.position.applyMatrix4(table.matrix);
+    hit.quaternion.premultiply(table.quaternion);
+    hit.scale.set(width, depth, 1);
+    hit.userData = { kind: 'planBoard' };
+    furnitureHits.add(hit);
+    obstacles.push({ minX: table.position.x - 0.8, maxX: table.position.x + 0.8, minZ: table.position.z - 0.8, maxZ: table.position.z + 0.8 });
+    paintBoard();
+  }
+
+  /** Un appui sur la table, à l'endroit visé (`hit.uv` : de 0 à 1, origine en bas à gauche). */
+  function pressPlan(hit) {
+    if (!hit || !hit.uv || !board) return;
+    const result = pressBoard(board, hit.uv[0] * BOARD.width, (1 - hit.uv[1]) * BOARD.height);
+    board = result.state;
+    hands.reach();
+    pingWatch = result.run || (result.apply ? null : pingWatch);
+    if (result.apply || result.run) {
+      board = { ...board, applied: true };
+      for (const fn of listeners.plan) fn(board.loaded, board.plan, result.run || null);
+    }
+    paintBoard();
+  }
 
   function build(scenario) {
     for (const mesh of mergedMeshes) mesh.geometry.dispose();
@@ -337,6 +409,8 @@ export function createLab(render, sim) {
     const clock = wallClock();
     clock.position.set(cx + 2.3, 2.6, bounds.minZ + 0.005);
     room.add(clock);
+
+    buildPlanTable(scenario);
 
     // Chemins de câbles : là où passent les câbles (tracés en mode « tray » par le rendu).
     if (render.cableTrays) {
@@ -547,6 +621,19 @@ export function createLab(render, sim) {
     // Le panneau CCTV masque les mains et suspend navigation/visibilité, sans doubler leur mise à jour.
     if (inputPaused) { hands.update(dt, { moving: false }); return; }
     if (active) updateRooms(dt);
+    boardClock += dt;
+    if (active && boardClock > 80) {
+      boardClock = 0;
+      const moving = traffic.packets().length > 0 && sim.state === 'playing';
+      if (pingWatch && board && (traffic.repliedTo(pingWatch.from) || sim.state === 'finished')) {
+        const name = (id) => (board.plan.devices.find((d) => d.id === id) || { name: id }).name;
+        board = { ...board, message: traffic.repliedTo(pingWatch.from) ? `✓ Ping réussi : ${name(pingWatch.to)} a répondu.` : `✗ Pas de réponse de ${name(pingWatch.to)}.` };
+        pingWatch = null;
+        paintBoard();
+      }
+      if (moving || boardMoving) paintBoard();
+      boardMoving = moving;
+    }
     if (!active || mode !== 'walk' || render.isPresenting()) { hands.update(dt, { moving }); return; }
     const seconds = dt / 1000;
     let forward = move.y; let strafe = move.x;
@@ -781,6 +868,7 @@ export function createLab(render, sim) {
         if (data && data.kind === 'furniture') return { kind: 'furniture', id: data.id, furniture: data.furniture, distance: hit.distance, point };
         if (data && data.kind === 'catalog') return { kind: 'catalog', type: data.type, model: data.model, distance: hit.distance, object };
         if (data && data.kind === 'cable') return { kind: 'cable', cable: data.cable, distance: hit.distance };
+        if (data && data.kind === 'planBoard') return { kind: 'planBoard', uv: hit.uv && [hit.uv.x, hit.uv.y], distance: hit.distance };
         if (data && data.kind === 'annexDoor') return { kind: 'annexDoor', distance: hit.distance };
         if (data && data.kind === 'floor' && vr.on) return { kind: 'floor', point: room.worldToLocal(hit.point.clone()), distance: hit.distance };
       }
@@ -801,6 +889,7 @@ export function createLab(render, sim) {
       // Même objet visé : sa distance change quand Steve s'approche (portée de la main).
       target.distance = hit.distance;
       target.flat = hit.flat;
+      if (hit.uv) target.uv = hit.uv;
     }
   }
 
@@ -926,6 +1015,7 @@ export function createLab(render, sim) {
   function tap(hit) {
     if (inputPaused) return;
     if (inAnnex && annexGesture(hit)) return;
+    if (hit && hit.kind === 'planBoard') { pressPlan(hit); return; }
     if (hit && hit.kind === 'annexDoor') { toggleEquipmentRoom(); return; }
     for (const fn of listeners.tap) fn(hit);
   }
@@ -1221,6 +1311,9 @@ export function createLab(render, sim) {
     },
     /** Visée depuis un rayon quelconque (manette VR) : équipement, modèle du catalogue ou sol. */
     aimAt,
+    pressPlan,
+    /** « Appliquer » sur la table à dessin : fn(réseau de la salle, plan dessiné, ping { from, to } ou null). */
+    onPlan(fn) { listeners.plan.add(fn); return () => listeners.plan.delete(fn); },
     enterVR,
     exitVR,
     get inVR() { return vr.on; },
