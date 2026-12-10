@@ -85,7 +85,9 @@ export function createLightRig(scene, slots = LAMP_SLOTS) {
           continue;
         }
         anchor.userData.seen = true;
-        anchor.getWorldPosition(point);
+        // Lecture seule de la matrice monde (pas de getWorldPosition : il recalculerait les parents à chaque
+        // image, et effacerait l'indicateur « à mettre à jour » des groupes figés, staticMatrices.mjs).
+        point.setFromMatrixPosition(anchor.matrixWorld);
         positions.set(anchor, point.clone());
         candidates.push({ id: anchor, x: point.x, y: point.y, z: point.z });
       }

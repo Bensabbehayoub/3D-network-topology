@@ -37,6 +37,7 @@ import { buildLookModel } from './lookModel.mjs';
 import { createHands } from './labHands.mjs';
 import { cablePlug, isFibre } from './links.mjs';
 import { mergeStatic } from './mergeStatic.mjs';
+import { freezeMatrices } from './staticMatrices.mjs';
 import { setLabelsDepthTest } from './labels.mjs';
 import { wallGeometry, stripSegments, DOOR_OPENING } from './wallOpening.mjs';
 import { BOARD, createBoard, drawBoard, pressBoard } from './planBoard.mjs';
@@ -103,6 +104,7 @@ export function createLab(render, sim) {
   const { scene, camera, controls, world } = render;
   const room = new THREE.Group();
   room.name = 'laboratoire';
+  room.matrixAutoUpdate = false; // la salle ne bouge jamais (en VR, c'est l'espace de référence qui est décalé)
   room.visible = false;
   scene.add(room);
   // En VR, la salle reste où elle est : c'est l'espace de référence WebXR qui est décalé
@@ -430,6 +432,7 @@ export function createLab(render, sim) {
     buildShelf();
     // Des milliers de pièces fixes deviennent une centaine de maillages (un par matériau).
     mergedMeshes = mergeStatic(shell);
+    freezeMatrices(shell); // décor immobile : matrices calculées une fois (staticMatrices.mjs)
     refreshContents(devices);
     placeAnnex(); // l'aile des équipements suit le passage (le labo peut avoir changé de taille)
     for (const fn of buildListeners) fn();
@@ -474,8 +477,12 @@ export function createLab(render, sim) {
       clear(trays);
       if (lines.length) trays.add(cableTrays(lines, (x, z) => [x * LAB_SCALE, z * LAB_SCALE], TRAY_HEIGHT, ROOM_HEIGHT));
       traysMerged = mergeStatic(trays);
+      freezeMatrices(trays);
     }
     obstacles = [...shellObstacles, ...furnitureObstacles];
+    // Meubles, accessoires et volumes de visée : immobiles jusqu'à la prochaine modification (staticMatrices.mjs).
+    freezeMatrices(fixtures);
+    freezeMatrices(furnitureHits);
   }
 
   /** Meubles du plan : baies (une plaque d'obturation sur chaque U libre), postes de travail, tables. */
@@ -504,6 +511,7 @@ export function createLab(render, sim) {
       furnitureHits.add(hit);
     }
     furnitureMerged = mergeStatic(furniture);
+    freezeMatrices(furniture);
   }
 
   /**

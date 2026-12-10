@@ -62,6 +62,9 @@ export async function createScene(container) {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  // La scène ne bouge jamais : figée, elle n'oblige plus chaque objet à recalculer sa matrice à chaque
+  // image (staticMatrices.mjs). Chaque objet qui bouge garde sa propre mise à jour automatique.
+  scene.matrixAutoUpdate = false;
   scene.background = new THREE.Color(BACKGROUND);
   const environments = {};
   const environment = (kind) => (environments[kind] ||= environmentTexture(kind));
