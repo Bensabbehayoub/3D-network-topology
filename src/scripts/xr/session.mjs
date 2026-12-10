@@ -72,7 +72,7 @@ export function initVRSession(app, slot) {
     saved = { position: render.camera.position.clone(), quaternion: render.camera.quaternion.clone() };
     // Ce que le casque fournit vraiment (mains suivies, vibration…) : gardé après la sortie de VR.
     stopWatching = watchSession(opened.session, opened.mode, (seen) => {
-      const withSpace = { ...seen, space: opened.spaceType || null };
+      const withSpace = { ...seen, space: opened.spaceType || null, handData: (app.xr.observed && app.xr.observed.handData) || null };
       app.xr.observed = withSpace;
       rememberCapabilities(withSpace);
     });

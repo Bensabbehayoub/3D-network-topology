@@ -112,3 +112,84 @@ export function nextFist(closed, grip) {
   if (closed && grip < 0.45) return false;
   return closed;
 }
+
+// ------------------------------------------------------------------ la main de l'utilisateur, à sa taille
+
+/**
+ * Dimensions de la main dessinée (labHands.mjs, FINGERS et pouce), en mètres : du poignet à la jointure de chaque
+ * doigt (`base`), longueur du doigt (ses trois phalanges), rayon ; pouce : longueur (métacarpe et deux phalanges), rayon.
+ */
+export const MODEL_HAND = Object.freeze({
+  fingers: Object.freeze([
+    { base: 0.086, length: 0.042 + 0.026 + 0.021, radius: 0.0096 },
+    { base: 0.09, length: 0.046 + 0.029 + 0.022, radius: 0.0098 },
+    { base: 0.087, length: 0.043 + 0.027 + 0.021, radius: 0.0093 },
+    { base: 0.08, length: 0.034 + 0.021 + 0.018, radius: 0.0083 },
+  ]),
+  thumb: Object.freeze({ length: 0.034 + 0.03 + 0.024, radius: 0.0115 }),
+});
+
+const dist = (a, b) => length(sub(a, b));
+const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+
+/**
+ * Mesure la main de l'utilisateur d'après ses articulations (positions) et leurs rayons (XRFrame.fillJointRadii :
+ * la distance du centre de l'articulation à la peau). `radii` : { nom: rayon } ou null.
+ * @returns {{ fingers: { base: number, length: number, radius: number|null }[], thumb: { length: number, radius: number|null } }|null}
+ */
+export function measureHand(joints, radii = null) {
+  if (!joints || JOINTS.some((name) => !joints[name])) return null;
+  const fingers = FINGERS.map((finger) => {
+    const at = (bone) => joints[`${finger}-finger-${bone}`];
+    const r = (bone) => (radii ? radii[`${finger}-finger-${bone}`] : undefined);
+    const radiusList = ['phalanx-proximal', 'phalanx-intermediate'].map(r).filter((v) => Number.isFinite(v) && v > 0);
+    return {
+      base: dist(joints.wrist, at('phalanx-proximal')),
+      length: dist(at('phalanx-proximal'), at('phalanx-intermediate')) + dist(at('phalanx-intermediate'), at('phalanx-distal')) + dist(at('phalanx-distal'), at('tip')),
+      radius: radiusList.length ? mean(radiusList) : null,
+    };
+  });
+  const t = (bone) => joints[`thumb-${bone}`];
+  const thumbRadii = radii ? ['thumb-phalanx-proximal', 'thumb-phalanx-distal'].map((n) => radii[n]).filter((v) => Number.isFinite(v) && v > 0) : [];
+  const thumb = {
+    length: dist(t('metacarpal'), t('phalanx-proximal')) + dist(t('phalanx-proximal'), t('phalanx-distal')) + dist(t('phalanx-distal'), t('tip')),
+    radius: thumbRadii.length ? mean(thumbRadii) : null,
+  };
+  return { fingers, thumb };
+}
+
+/**
+ * Ajustement de la main dessinée à la main mesurée : `palm` (échelle de toute la main, d'après la distance du poignet
+ * aux jointures), puis pour chaque doigt et le pouce une échelle de longueur et d'épaisseur, relatives à la paume.
+ * Bornées (0,7 … 1,4) : une mesure aberrante d'une image ne déforme pas la main.
+ * @returns {{ palm: number, fingers: { length: number, radius: number }[], thumb: { length: number, radius: number } }}
+ */
+export function handFit(measure, model = MODEL_HAND) {
+  const bound = (v) => clamp(Number.isFinite(v) ? v : 1, 0.7, 1.4);
+  const palm = bound(mean(measure.fingers.map((f, i) => f.base / model.fingers[i].base)));
+  const part = (m, ref) => ({
+    length: bound(m.length / (ref.length * palm)),
+    radius: bound(m.radius ? m.radius / (ref.radius * palm) : 1),
+  });
+  return { palm, fingers: measure.fingers.map((f, i) => part(f, model.fingers[i])), thumb: part(measure.thumb, model.thumb) };
+}
+
+/** Moyenne glissante de deux ajustements (`k` : part du nouveau) : la taille d'une main ne change pas d'une image à l'autre. */
+export function blendFit(previous, next, k = 0.05) {
+  if (!previous) return next;
+  const mix = (a, b) => a + (b - a) * k;
+  const part = (a, b) => ({ length: mix(a.length, b.length), radius: mix(a.radius, b.radius) });
+  return { palm: mix(previous.palm, next.palm), fingers: previous.fingers.map((f, i) => part(f, next.fingers[i])), thumb: part(previous.thumb, next.thumb) };
+}
+
+/**
+ * Bras suivis par le casque (WebXR Body Tracking : XRFrame.body, articulations « left-arm-upper » = épaule,
+ * « left-arm-lower » = coude) : `positionOf(nom)` donne la position d'une articulation ou null.
+ * @returns {{ shoulder: number[], elbow: number[] }|null} null si le corps n'est pas suivi
+ */
+export function armOf(side, positionOf) {
+  const name = side < 0 ? 'left' : 'right';
+  const shoulder = positionOf(`${name}-arm-upper`);
+  const elbow = positionOf(`${name}-arm-lower`);
+  return shoulder && elbow ? { shoulder, elbow } : null;
+}
