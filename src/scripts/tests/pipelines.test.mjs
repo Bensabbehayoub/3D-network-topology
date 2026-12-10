@@ -76,6 +76,7 @@ test('éclairage stable : toujours LAMP_SLOTS lampes visibles, posées sur les r
   scene.add(near, far);
   for (const x of [1, 2]) { const lamp = lampAnchor(0xffeedd, 1.5, 10, 1); lamp.position.set(x, 3, 0); near.add(lamp); }
   for (const x of [20, 21, 22]) { const lamp = lampAnchor(0xddeeff, 1.1, 8, 1); lamp.position.set(x, 3, 0); far.add(lamp); }
+  scene.updateMatrixWorld(); // le rendu le fait à chaque image ; la rampe lit les matrices sans les recalculer
   rig.update(new THREE.Vector3(0, 1.6, 0));
   assert.equal(visibleLights(), LAMP_SLOTS);
   assert.equal(rig.lit, LAMP_SLOTS);

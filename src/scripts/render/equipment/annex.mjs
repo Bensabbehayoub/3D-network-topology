@@ -32,6 +32,7 @@ import { equipmentLayout } from './layout.mjs';
 import { ROOMS, ROOM_BY_ID, ROOM_PLANS, roomOffset, roomCenterZ, roomRect, corridorRect, locate } from './rooms.mjs';
 import { DOOR_OPENING } from '../wallOpening.mjs';
 import { withVisibility } from '../surveillance/renderScope.mjs';
+import { freezeMatrices, moved } from '../staticMatrices.mjs';
 
 /** Pose (Matrix4, monde) du support d'un équipement : bas de l'équipement au centre, à l'échelle de la salle. */
 function holderMatrix(parent, ...steps) {
@@ -81,6 +82,8 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
   scene.add(group);
   const corridor = createCorridor();
   group.add(corridor.group);
+  // L'aile ne bouge pas (sauf setPose) : couloir et salles ont leurs matrices figées (staticMatrices.mjs).
+  freezeMatrices(group);
   const pickables = [corridor.pickables];
 
   const plans = { ...ROOM_PLANS };
@@ -109,6 +112,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     made.group.userData.roomId = id;
     made.group.visible = false;
     group.add(made.group);
+    freezeMatrices(made.group); // avant onRoomBuilt : une caméra de surveillance posée ensuite reste automatique
     built[id] = made;
     made.remoteOnly = remote;
     onRoomBuilt(id, made, plans[id]);
@@ -293,6 +297,7 @@ export function createAnnex({ scene, hands, shadowRoots = null, notify = () => {
     setPose(door) {
       pose = { x: door.x, z: door.z };
       group.position.set(pose.x, 0, pose.z);
+      moved(group); // groupe figé : ses salles suivent à la prochaine image
     },
 
     /**
