@@ -11,6 +11,7 @@ import { toast } from '../ui/toast.mjs';
 import { createVRPanel } from './vrPanel.mjs';
 import { initControllers } from './controllers.mjs';
 import { initVRHands } from './vrHands.mjs';
+import { createXROrigin } from './xrOrigin.mjs';
 import { isVRSupported } from './support.mjs';
 import { openVR } from './gpuBridge.mjs';
 import { combinePanels, createVRInfoPanel } from './vrInfoPanel.mjs';
@@ -51,6 +52,7 @@ export function initVRSession(app, slot) {
   let saved = null; // position de la caméra avant l'entrée en VR
   let controllers = null;
   let vrHands = null;
+  let origin = null; // espace de référence décalé : où est l'utilisateur dans la salle (xrOrigin.mjs)
 
   function refresh() {
     const usable = !!xr && app.xr.supported;
@@ -69,19 +71,34 @@ export function initVRSession(app, slot) {
   function onStart() {
     saved = { position: render.camera.position.clone(), quaternion: render.camera.quaternion.clone() };
     // Ce que le casque fournit vraiment (mains suivies, vibration…) : gardé après la sortie de VR.
-    stopWatching = watchSession(opened.session, opened.mode, (seen) => { app.xr.observed = seen; rememberCapabilities(seen); });
+    stopWatching = watchSession(opened.session, opened.mode, (seen) => {
+      const withSpace = { ...seen, space: opened.spaceType || null };
+      app.xr.observed = withSpace;
+      rememberCapabilities(withSpace);
+    });
+    // La cadence change quand le casque accepte updateTargetFrameRate : on la relève.
+    opened.session.addEventListener('frameratechange', () => {
+      if (app.xr.observed) { app.xr.observed = { ...app.xr.observed, frameRate: Math.round(opened.session.frameRate) }; rememberCapabilities(app.xr.observed); }
+    });
     render.controls.enabled = false;
+    // Où est l'utilisateur : un espace de référence WebXR décalé (getOffsetReferenceSpace), pas la salle déplacée.
+    if (opened.baseSpace && opened.setSpace) {
+      origin = createXROrigin({ session: opened.session, baseSpace: opened.baseSpace, setSpace: opened.setSpace, scene: render.scene });
+      render.xrOrigin = origin;
+      app.xr.space = opened.spaceType;
+    }
     // En VR, Steve est dans le laboratoire, à l'échelle réelle (src/scripts/render/lab.mjs).
     if (render.lab) render.lab.enterVR();
     else render.setVRMode(true);
     panel = createVRPanel(app, () => session && session.end());
-    render.scene.add(panel.object);
+    const follow = origin ? origin.player : render.scene; // les panneaux accompagnent l'utilisateur dans la salle
+    follow.add(panel.object);
     // Second panneau (étape, fiche technique, diagnostic) à droite ; les manettes visent les deux.
     infoPanel = createVRInfoPanel(app);
-    render.scene.add(infoPanel.object);
+    follow.add(infoPanel.object);
     // Troisième panneau devant Steve : la console de l'équipement choisi et son clavier 3D.
     vrConsole = createVRConsole(app);
-    render.scene.add(vrConsole.object);
+    follow.add(vrConsole.object);
     controllers = initControllers(app, combinePanels([panel, infoPanel, vrConsole]), opened.rig);
     // Les mains de Steve suivent les mains de l'utilisateur, ou se posent sur les manettes.
     vrHands = initVRHands(app, opened.rig, { grab: (handedness) => controllers && controllers.squeeze(handedness) });
@@ -99,18 +116,20 @@ export function initVRSession(app, slot) {
     if (controllers) controllers.dispose();
     controllers = null;
     if (panel) {
-      render.scene.remove(panel.object);
+      panel.object.removeFromParent();
       panel.dispose();
       panel = null;
     }
     if (infoPanel) {
-      render.scene.remove(infoPanel.object);
+      infoPanel.object.removeFromParent();
       infoPanel.dispose();
       infoPanel = null;
     }
-    if (vrConsole) { render.scene.remove(vrConsole.object); vrConsole.dispose(); vrConsole = null; }
+    if (vrConsole) { vrConsole.object.removeFromParent(); vrConsole.dispose(); vrConsole = null; }
     if (render.lab && render.lab.inVR) render.lab.exitVR();
     else render.setVRMode(false);
+    if (origin) { origin.dispose(); origin = null; }
+    render.xrOrigin = null;
     if (saved) {
       render.camera.position.copy(saved.position);
       render.camera.quaternion.copy(saved.quaternion);

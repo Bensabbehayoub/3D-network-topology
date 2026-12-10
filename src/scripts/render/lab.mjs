@@ -104,11 +104,9 @@ export function createLab(render, sim) {
   room.name = 'laboratoire';
   room.visible = false;
   scene.add(room);
-  // En VR, on ne déplace pas l'utilisateur mais la salle (et la topologie) autour de lui :
-  // `vrRoot` porte l'inverse de la position de Steve. Cela marche de la même façon pour les
-  // deux voies VR (WebGPU directe, pont WebGPU) et les panneaux restent près de lui.
-  const vrRoot = new THREE.Group();
-  vrRoot.name = 'laboratoire-vr';
+  // En VR, la salle reste où elle est : c'est l'espace de référence WebXR qui est décalé
+  // (getOffsetReferenceSpace, src/scripts/xr/xrOrigin.mjs, render.xrOrigin). `vr` : la pose de
+  // l'aire de jeu dans la salle ; la tête, les manettes et les mains y arrivent directement.
   const vr = { on: false, enteredForVR: false, x: 0, z: 0, yaw: 0 };
   const furniture = new THREE.Group();
   const shelf = new THREE.Group();
@@ -939,7 +937,6 @@ export function createLab(render, sim) {
         onRoomBuilt: (id, made) => render.surveillance?.installRoom(id, made),
         onRoomDisposed: (id) => render.surveillance?.unbindRoom(id),
       });
-      if (vr.on) vrRoot.add(annex.group);
       placeAnnex();
       render.surveillance?.attachAnnex(annex);
       if (!remote) annex.prebuild();
@@ -1099,10 +1096,15 @@ export function createLab(render, sim) {
   }
 
   // --------------------------------------------------------------- VR (échelle réelle)
+  /** Place l'aire de jeu de l'utilisateur dans la salle : un nouvel espace de référence WebXR décalé (xrOrigin.mjs). */
   function applyVR() {
-    vrRoot.rotation.set(0, -vr.yaw, 0);
-    vrRoot.position.set(-vr.x, 0, -vr.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), -vr.yaw);
-    vrRoot.updateMatrixWorld(true);
+    if (render.xrOrigin) render.xrOrigin.setPose(vr.x, vr.z, vr.yaw);
+  }
+  /** Reprend la pose de l'aire de jeu calculée par l'origine XR (après une téléportation ou un cran de rotation). */
+  function syncVR() {
+    if (!render.xrOrigin) return;
+    const pose = render.xrOrigin.pose;
+    vr.x = pose.x; vr.z = pose.z; vr.yaw = pose.yaw;
   }
 
   /** Entrée en VR : la salle à l'échelle 1, Steve à la porte. */
@@ -1111,9 +1113,6 @@ export function createLab(render, sim) {
     if (!active) enter();
     if (document.pointerLockElement) document.exitPointerLock();
     vr.on = true;
-    scene.add(vrRoot);
-    vrRoot.add(room, world);
-    if (annex) vrRoot.add(annex.group);
     vr.x = position.x;
     vr.z = position.z;
     vr.yaw = look.yaw;
@@ -1124,13 +1123,11 @@ export function createLab(render, sim) {
   function exitVR() {
     if (!vr.on) return;
     vr.on = false;
-    scene.add(room, world);
-    if (annex) scene.add(annex.group);
-    scene.remove(vrRoot);
-    vrRoot.position.set(0, 0, 0);
-    vrRoot.rotation.set(0, 0, 0);
-    position.set(vr.x, EYE_HEIGHT, vr.z);
-    look.yaw = vr.yaw;
+    // De retour à l'écran, Steve est là où était la tête du casque.
+    const head = camera.getWorldPosition(new THREE.Vector3());
+    position.copy(collide(new THREE.Vector3(head.x, EYE_HEIGHT, head.z)));
+    const facing = camera.getWorldDirection(new THREE.Vector3());
+    look.yaw = Math.atan2(-facing.x, -facing.z);
     if (vr.enteredForVR) exit();
     else { placeWorld(); setMode('walk'); }
   }
@@ -1143,7 +1140,7 @@ export function createLab(render, sim) {
 
   function exit() {
     if (!active) return;
-    if (vr.on) { vr.on = false; scene.add(room, world); if (annex) scene.add(annex.group); scene.remove(vrRoot); vrRoot.position.set(0, 0, 0); vrRoot.rotation.set(0, 0, 0); }
+    if (vr.on) vr.on = false;
     if (annex) { annex.putBack(); annex.hide(); } // ce qu'on tenait retourne à sa place
     world.visible = true;
     if (inAnnex) { inAnnex = false; for (const fn of listeners.room) fn(false); }
@@ -1327,7 +1324,7 @@ export function createLab(render, sim) {
         from = headInRoom();
         const forward = new THREE.Vector3();
         camera.getWorldDirection(forward);
-        yaw = Math.atan2(-forward.x, -forward.z) + vr.yaw;
+        yaw = Math.atan2(-forward.x, -forward.z); // la caméra est déjà dans le repère de la salle (espace décalé)
       }
       const direction = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
       const spot = from.addScaledVector(direction, distance);
@@ -1343,22 +1340,15 @@ export function createLab(render, sim) {
     get inVR() { return vr.on; },
     /** VR : téléporte Steve sur le point du sol visé (coordonnées de la salle). */
     teleportVR(point) {
-      // La tête n'est pas forcément au centre de l'aire de jeu : on décale pour qu'elle arrive au point.
-      const head = headInRoom();
+      // La tête n'est pas forcément au centre de l'aire de jeu : l'espace décalé l'amène, elle, au point visé.
       const next = collide(new THREE.Vector3(point.x, 0, point.z));
-      vr.x += next.x - head.x;
-      vr.z += next.z - head.z;
-      applyVR();
+      if (render.xrOrigin) { render.xrOrigin.bringHead(headInRoom(), next.x, next.z); syncVR(); }
     },
     /** VR : rotation par crans (« snap turn ») autour de la tête. */
     turnVR(angle) {
+      // L'aire de jeu tourne autour de la tête (nouvel espace décalé), la tête reste où elle est.
       const head = headInRoom();
-      vr.yaw += angle;
-      applyVR();
-      const after = headInRoom();
-      vr.x += head.x - after.x;
-      vr.z += head.z - after.z;
-      applyVR();
+      if (render.xrOrigin) { render.xrOrigin.bringHead(head, head.x, head.z, angle); syncVR(); }
     },
     headInRoom,
     room,

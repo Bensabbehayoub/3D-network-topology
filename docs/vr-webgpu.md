@@ -56,6 +56,30 @@ Le panneau « Technologies » montre ce que l'appareil apporte aux gestes :
 Pour mesurer un appareil : entrer une fois en VR (en posant les manettes pour tester les mains), ressortir, puis
 ouvrir le panneau d'un clic sur la pastille « WebGPU ».
 
+## Mouvements : les fonctions WebXR d'abord
+
+Règle du projet (exigence de l'encadrant) : quand la WebXR Device API fournit une fonction, on l'utilise au lieu
+d'une solution maison. Pour les déplacements et le suivi en VR (`src/scripts/xr/xrOrigin.mjs`, `gpuBridge.mjs`) :
+
+| Mouvement | Fonction WebXR | Avant |
+| --- | --- | --- |
+| Se téléporter, tourner par crans | `XRReferenceSpace.getOffsetReferenceSpace(new XRRigidTransform(…))` : un nouvel espace décalé, toujours dérivé de l'espace de base (pas de dérive) ; la tête, les manettes et les mains arrivent directement à la place de Steve, la salle ne bouge pas | toute la salle déplacée à l'envers (`vrRoot`) |
+| Aire de jeu | espace `bounded-floor` si le casque le fournit, son contour (`XRBoundedReferenceSpace.boundsGeometry`) dessiné au sol ; sinon `local-floor`, puis `local` | `local-floor` seul |
+| Recentrer | évènement `reset` de l'espace de référence : l'espace décalé est recalculé, Steve reste à sa place dans la salle | rien |
+| Fluidité | `XRSession.supportedFrameRates` + `updateTargetFrameRate()` : la cadence la plus haute du casque (évènement `frameratechange`) | cadence par défaut |
+| Horloge des animations | `XRFrame.predictedDisplayTime` : câble, objets qui se posent, gestes avancent jusqu'à l'instant où l'image sera affichée | `requestAnimationFrame` |
+
+Le groupe `aire-de-jeu` suit l'espace décalé : les panneaux VR et le contour de l'aire de jeu y sont accrochés. Le
+panneau « Technologies » montre la cadence obtenue et l'espace de référence utilisé.
+
+Ne s'appliquent pas à un labo entièrement virtuel : `hit-test`, `anchors`, `plane-detection`, `mesh-detection`,
+`depth-sensing` (réalité augmentée, `immersive-ar`). Hors VR (souris), WebXR ne fournit rien : les gestes animés de
+l'écran restent.
+
+Vérifié avec IWER (Meta Quest 3 émulé, voie « pont ») : espace `bounded-floor`, 120 images/s, téléportation (la tête
+arrive au point visé), cran de rotation (la tête ne bouge pas), recentrage (Steve reste à sa place). Le contour de
+l'aire de jeu n'est pas fourni par l'émulateur : à voir sur un casque.
+
 ## Les mains de Steve en VR
 
 Dans le laboratoire, Steve a les **mêmes mains qu'à l'écran** (paume, phalanges, ongles, manches de la blouse),

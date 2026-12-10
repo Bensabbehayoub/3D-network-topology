@@ -13,6 +13,15 @@
 // Les fonctions de réalité augmentée (depth-sensing, image-tracking, hit-test, anchors,
 // plane-detection) ne sont pas demandées : elles n'ont rien à mesurer dans un laboratoire virtuel.
 
+/**
+ * La cadence d'images la plus haute que propose le casque (XRSession.supportedFrameRates), ou null s'il n'en
+ * annonce pas (on garde alors sa cadence par défaut).
+ */
+export function bestFrameRate(rates) {
+  const list = Array.from(rates || []).filter((r) => Number.isFinite(r) && r > 0);
+  return list.length ? Math.max(...list) : null;
+}
+
 /** Fonctions facultatives demandées à l'ouverture d'une session : absentes, la VR marche quand même. */
 export const OPTIONAL_FEATURES = Object.freeze(['local-floor', 'bounded-floor', 'hand-tracking']);
 
@@ -76,7 +85,7 @@ export function vibrate(session, feel, handedness = null) {
  * Ce que la session ouverte fournit, d'après ses sources d'entrée.
  * @param {{ enabledFeatures?: string[], inputSources?: Iterable<Object> }} session
  * @param {'native'|'bridge'} mode  voie utilisée (gpuBridge.mjs)
- * @returns {{ mode: string, features: string[]|null, hands: number, handFeature: boolean, controllers: number, haptics: boolean }}
+ * @returns {{ mode: string, features: string[]|null, hands: number, handFeature: boolean, controllers: number, haptics: boolean, frameRate: number|null, bestFrameRate: number|null }}
  */
 export function sessionCapabilities(session, mode) {
   const features = Array.isArray(session.enabledFeatures) ? [...session.enabledFeatures].sort() : null;
@@ -88,7 +97,10 @@ export function sessionCapabilities(session, mode) {
     else if (source.gamepad) controllers++;
     if (canVibrate(source.gamepad)) haptics = true;
   }
-  return { mode, features, hands, handFeature: !!features && features.includes('hand-tracking'), controllers, haptics };
+  // Cadence d'images obtenue (XRSession.frameRate) et la plus haute proposée (supportedFrameRates).
+  const frameRate = Number.isFinite(session.frameRate) ? Math.round(session.frameRate) : null;
+  const best = bestFrameRate(session.supportedFrameRates);
+  return { mode, features, hands, handFeature: !!features && features.includes('hand-tracking'), controllers, haptics, frameRate, bestFrameRate: best ? Math.round(best) : null };
 }
 
 /**
@@ -104,6 +116,8 @@ export function mergeCapabilities(before, now) {
     handFeature: before.handFeature || now.handFeature,
     controllers: Math.max(before.controllers, now.controllers),
     haptics: before.haptics || now.haptics,
+    frameRate: now.frameRate ?? before.frameRate ?? null,
+    bestFrameRate: now.bestFrameRate ?? before.bestFrameRate ?? null,
   };
 }
 

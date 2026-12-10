@@ -91,7 +91,8 @@ export async function initRender({ container, sim }) {
   const afterFrameCallbacks = new Set();
   let loopTick = null;
   let lastTime = null;
-  const mainLoop = (time) => render.runFrame(time, () => {
+  // En VR (voie native), le pas de temps suit XRFrame.predictedDisplayTime : l'instant où l'image sera affichée.
+  const mainLoop = (time, frame) => render.runFrame((frame && frame.predictedDisplayTime) || time, () => {
     // Le panneau CCTV opaque remplit le canevas ; sa passe remplace l'image masquée, sans arrêter la simulation.
     if (!render.surveillance?.panel?.coversScene) renderer.render(scene, camera);
   });
